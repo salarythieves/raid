@@ -41,9 +41,10 @@ h1,h2,h3,.num{font-family:'Manrope','Noto Sans KR',sans-serif}
 .next .roles{flex:1}
 .next.none .r{color:var(--muted)}
 
-.roles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
-.roles .bar{display:flex;gap:3px;height:6px;margin-bottom:9px}
-.roles .bar i{flex:1;background:rgba(255,255,255,.14)}.roles .bar i.on{background:var(--c,var(--gold))}
+.roles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;align-items:end}
+/* 한 줄에 다섯 칸. 역할마다 인원이 달라도 막대 크기는 같습니다. */
+.roles .bar{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px 3px;margin-bottom:9px}
+.roles .bar i{height:6px;background:rgba(255,255,255,.14)}
 .roles b{color:var(--hi)}.roles span{color:var(--muted);font-size:14px;white-space:nowrap}
 
 main{padding-top:64px;scroll-margin-top:0}
