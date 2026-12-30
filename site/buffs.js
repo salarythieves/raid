@@ -10,7 +10,7 @@ import { CLASSES, headcount, lineup } from './rules.js';
 // first: 묶음에서 늘 먼저 채우는 것. 성기사가 한 명이면 왕의 축복입니다.
 // or: 같은 효과를 내는 다른 직업의 기술. 앞의 것을 줄 사람이 없을 때 대신 보여 줍니다.
 export const BUFFS = [
-  { title: '공격대 버프', short: '공격대', list: [
+  { title: '공격대', list: [
     { name: '왕의 축복', icon: 'spell_magic_magearmor', by: ['2'], one: '축복', first: true },
     { name: '힘의 축복', icon: 'spell_holy_fistofjustice', by: ['2'], one: '축복' },
     { name: '지혜의 축복', icon: 'spell_holy_sealofwisdom', by: ['2'], one: '축복' },
@@ -26,14 +26,14 @@ export const BUFFS = [
     { name: '무리의 우두머리', icon: 'spell_nature_unyeildingstamina', by: ['11:야성'] },
     { name: '달빛야수 오라', icon: 'spell_nature_moonglow', by: ['11:조화'] },
   ] },
-  { title: '파티 버프', short: '파티', note: '주는 사람과 같은 파티에만 적용', list: [
+  { title: '파티', note: '같은 파티에만 적용', list: [
     { name: '기원의 오라', icon: 'spell_holy_devotionaura', by: ['2'] },
     { name: '피의 서약', icon: 'spell_shadow_bloodboil', by: ['9'] },
     { name: '마나샘 토템', icon: 'spell_nature_manaregentotem', by: ['7'], one: '물 토템' },
     { name: '마나 해일 토템', icon: 'spell_frost_summonwaterelemental', by: ['7:복원'], one: '물 토템' },
     { name: '흡혈의 선물', icon: 'spell_shadow_unsummonbuilding', by: ['5:암흑'] },
   ] },
-  { title: '적 디버프', short: '디버프', list: [
+  { title: '디버프', list: [
     { name: '방어구 가르기', icon: 'ability_warrior_sunder', by: ['1'] },
     { name: '요정의 불꽃', icon: 'spell_nature_faeriefire', by: ['11'] },
     { name: '사기의 외침', icon: 'ability_warrior_warcry', by: ['1'], or: { name: '위협의 포효', icon: 'ability_druid_demoralizingroar', by: ['11'] } },
