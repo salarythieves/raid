@@ -21,7 +21,7 @@ function rolesHtml(r) {
   const l = lineup(r);
   return `<div class="roles">${Object.entries(ROLES).map(([k, name]) => {
     const { slots, in: got, wait } = l[k];
-    return `<div><div class="bar">${Array.from({ length: slots }, (_, i) => `<i class="${i < got.length ? 'on' : ''}"></i>`).join('')}</div>
+    return `<div><div class="bar">${Array.from({ length: slots }, (_, i) => got[i] ? `<i style="background:${CLASSES[got[i].classId].color}"></i>` : '<i></i>').join('')}</div>
       <span>${name} <b class="num">${got.length}/${slots}</b>${wait.length ? ` 대기 ${wait.length}` : ''}</span></div>`;
   }).join('')}</div>`;
 }
