@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>월급도둑 레이드 일정</title>
+<meta name="description" content="와우 포에버 레이드 일정을 달력에서 보고 참석을 신청하는 페이지">
+<meta name="claude:search" content="와우 포에버 길드의 레이드 일정 페이지. 달력에서 지하 심굴 10인과 하이잘 정상 20인 일정을 보고, 탱커·딜러·힐러 자리에 캐릭터로 참석을 신청한다. 어두운 붉은 구름 배경에 금색 강조. Raid calendar and sign-up sheet.">
+<link rel="icon" href="assets/alliance-crest.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;700;800&family=Noto+Sans+KR:wght@400;500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="page">
+  <img class="clouds" src="assets/clouds.webp" alt="">
+  <div class="wrap">
+    <header class="top">
+      <div class="brand"><img src="assets/wow-forever-logo.png" alt="WoW: Forever"><span id="guild">월급도둑</span></div>
+      <nav class="nav"><a href="https://salarythieves.github.io/">길드 현황</a><a href="#schedule">레이드 일정</a></nav>
+      <div class="acts"><button class="pill quiet" id="admin" type="button">운영진</button><button class="pill gold" id="new" type="button">일정 만들기</button></div>
+    </header>
+    <p class="demo" id="demo" hidden>체험 모드입니다. 일정과 캐릭터는 예시이고, 바꾼 내용은 이 브라우저에만 저장됩니다.</p>
+    <h1 class="sr">월급도둑 레이드 일정</h1>
+    <section class="next" id="next" aria-label="다음 레이드"></section>
+    <main id="schedule">
+      <div class="head">
+        <h2 id="month" aria-live="polite"></h2>
+        <div class="step">
+          <button class="pill sq" id="prev" type="button" aria-label="이전 달">‹</button>
+          <button class="pill" id="today" type="button">오늘</button>
+          <button class="pill sq" id="fwd" type="button" aria-label="다음 달">›</button>
+        </div>
+      </div>
+      <div class="chips" id="filter"></div>
+      <div class="cols"><div class="cal" id="cal"></div><aside class="panel" id="panel" aria-live="polite"></aside></div>
+    </main>
+    <footer>시간은 모두 한국 시간입니다. 캐릭터 정보는 Blizzard Battle.net API에서 가져오며, 레벨 10 이상이고 한 번 이상 로그아웃한 캐릭터만 조회됩니다. 팬이 만든 페이지이며 Blizzard Entertainment와 관련이 없습니다.</footer>
+  </div>
+</div>
+<dialog id="dlg" aria-labelledby="dlgt"></dialog>
+<div id="toast" role="status"></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

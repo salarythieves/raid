@@ -1,0 +1,135 @@
+// 화면과 서버가 함께 쓰는 규칙입니다. 레이드나 역할 기준을 바꿀 때는 이 파일만 고치면 됩니다.
+
+export const RAIDS = {
+  barrow: { name: '지하 심굴', size: 10, slots: { tank: 2, dps: 5, heal: 3 } },
+  hyjal: { name: '하이잘 정상', size: 20, slots: { tank: 2, dps: 13, heal: 5 } },
+};
+
+export const ROLES = { tank: '탱커', dps: '딜러', heal: '힐러' };
+
+// 블리자드 API의 직업 번호와 특성 이름. 값은 그 특성을 골랐을 때 기본으로 잡히는 역할입니다.
+export const CLASSES = {
+  1: { name: '전사', color: '#C69B6D', icon: 'warrior', specs: { 무기: 'dps', 분노: 'dps', 방어: 'tank' } },
+  2: { name: '성기사', color: '#F48CBA', icon: 'paladin', specs: { 신성: 'heal', 보호: 'tank', 징벌: 'dps' } },
+  3: { name: '사냥꾼', color: '#AAD372', icon: 'hunter', specs: { 야수: 'dps', 사격: 'dps', 생존: 'dps' } },
+  4: { name: '도적', color: '#FFF468', icon: 'rogue', specs: { 암살: 'dps', 전투: 'dps', 잠행: 'dps' } },
+  5: { name: '사제', color: '#FFFFFF', icon: 'priest', specs: { 수양: 'heal', 신성: 'heal', 암흑: 'dps' } },
+  7: { name: '주술사', color: '#2F8FFF', icon: 'shaman', specs: { 정기: 'dps', 고양: 'dps', 복원: 'heal' } },
+  8: { name: '마법사', color: '#3FC7EB', icon: 'mage', specs: { 비전: 'dps', 화염: 'dps', 냉기: 'dps' } },
+  9: { name: '흑마법사', color: '#8788EE', icon: 'warlock', specs: { 고통: 'dps', 악마: 'dps', 파괴: 'dps' } },
+  11: { name: '드루이드', color: '#FF7C0A', icon: 'druid', specs: { 조화: 'dps', 야성: 'dps', 회복: 'heal' } },
+};
+
+// "11:회복"처럼 직업 번호와 특성을 묶은 값. '신성'이 성기사와 사제에 모두 있어서 특성 이름만으로는 구분되지 않습니다.
+export const SPEC_KEYS = Object.entries(CLASSES).flatMap(([id, c]) => Object.keys(c.specs).map((s) => `${id}:${s}`));
+
+export class RuleError extends Error {
+  constructor(message, status = 400) {
+    super(message);
+    this.status = status;
+  }
+}
+
+const text = (v, max) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+
+export const slugOf = (name) => text(name, 40).normalize('NFC').toLowerCase().replace(/ /g, '-');
+
+// "930", "2130", "21:30", "24:00" 을 "09:30", "21:30", "21:30", "00:00" 으로 바꿉니다. 틀리면 null.
+export function parseTime(v) {
+  const s = String(v ?? '').trim();
+  const m = /^(\d{1,2}):(\d{2})$/.exec(s) || /^(\d{1,2})(\d{2})$/.exec(s) || /^(\d{1,2})()$/.exec(s);
+  if (!m) return null;
+  let h = Number(m[1]);
+  const min = Number(m[2] || 0);
+  if (h === 24 && min === 0) h = 0;
+  if (h > 23 || min > 59) return null;
+  return String(h).padStart(2, '0') + ':' + String(min).padStart(2, '0');
+}
+
+const validDate = (s) => {
+  const d = new Date(s + 'T00:00:00Z');
+  return /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
+};
+
+// 모든 시간은 한국 시간입니다. 종료가 시작보다 이르면 다음 날 끝나는 것으로 봅니다.
+export const startAt = (r) => Date.parse(`${r.date}T${r.start}:00+09:00`);
+export const endAt = (r) => Date.parse(`${r.date}T${r.end}:00+09:00`) + (r.end <= r.start ? 864e5 : 0);
+export const todayKst = (now = Date.now()) => new Date(now + 9 * 36e5).toISOString().slice(0, 10);
+
+export function cleanRaid(input) {
+  const def = Object.hasOwn(RAIDS, input?.raid) ? RAIDS[input.raid] : null;
+  if (!def) throw new RuleError('레이드를 선택하세요.');
+  if (!validDate(String(input.date))) throw new RuleError('날짜를 확인하세요.');
+  const start = parseTime(input.start);
+  const end = parseTime(input.end);
+  if (!start || !end) throw new RuleError('시간은 21:30처럼 24시간 방식으로 입력하세요.');
+  if (start === end) throw new RuleError('시작과 종료 시간이 같습니다.');
+  const slots = {};
+  for (const role of Object.keys(ROLES)) {
+    const n = Number(input.slots?.[role]);
+    if (!Number.isInteger(n) || n < 0) throw new RuleError(`${ROLES[role]} 인원을 확인하세요.`);
+    slots[role] = n;
+  }
+  const total = slots.tank + slots.dps + slots.heal;
+  if (total !== def.size) throw new RuleError(`역할 인원 합계가 ${total}명입니다. ${def.size}명으로 맞춰 주세요.`);
+  const wanted = SPEC_KEYS.filter((k) => Array.isArray(input.wanted) && input.wanted.includes(k));
+  return { raid: input.raid, date: input.date, start, end, slots, wanted, note: text(input.note, 200) };
+}
+
+export function cleanSignup(input) {
+  const name = text(input?.name, 40).normalize('NFC');
+  if (!name) throw new RuleError('캐릭터 이름을 입력하세요.');
+  const cls = Object.hasOwn(CLASSES, input.classId) ? CLASSES[input.classId] : null;
+  if (!cls) throw new RuleError('직업을 선택하세요.');
+  if (!Object.hasOwn(cls.specs, input.spec)) throw new RuleError('특성을 선택하세요.');
+  if (!Object.hasOwn(ROLES, input.role)) throw new RuleError('역할을 선택하세요.');
+  const level = Number(input.level);
+  return {
+    name,
+    slug: slugOf(name),
+    classId: Number(input.classId),
+    spec: input.spec,
+    role: input.role,
+    level: Number.isInteger(level) && level > 0 && level <= 60 ? level : null,
+    note: text(input.note, 60),
+  };
+}
+
+// 먼저 신청한 순서대로 자리를 채우고, 자리가 없으면 대기로 둡니다. 취소가 생기면 대기 1번이 자동으로 올라옵니다.
+export function lineup(raid) {
+  const out = {};
+  for (const role of Object.keys(ROLES)) {
+    const all = raid.signups.filter((s) => s.role === role);
+    out[role] = { slots: raid.slots[role], in: all.slice(0, raid.slots[role]), wait: all.slice(raid.slots[role]) };
+  }
+  return out;
+}
+
+// 구하는 특성마다, 자리를 얻은 신청자 중에 그 특성이 있는지 표시합니다. 대기자는 세지 않습니다.
+export function wantedOf(raid) {
+  const got = new Set(Object.values(lineup(raid)).flatMap((l) => l.in).map((s) => `${s.classId}:${s.spec}`));
+  return (raid.wanted || []).filter((k) => SPEC_KEYS.includes(k)).map((key) => {
+    const [classId, spec] = key.split(':');
+    return { key, classId: Number(classId), spec, filled: got.has(key) };
+  });
+}
+
+// 전투정보실 응답(프로필, 특성)을 신청서에 넣을 값으로 줄입니다.
+export function fromArmory(profile, specs) {
+  const groups = specs?.specialization_groups || [];
+  const trees = (groups.find((g) => g.is_active) || groups[0])?.specializations || [];
+  let top = null;
+  for (const t of trees) {
+    const points = (t.talents || []).reduce((n, x) => n + (x.talent_rank || 0), 0);
+    if (points && (!top || points > top.points)) top = { name: t.specialization?.name, points };
+  }
+  const classId = profile.character_class?.id;
+  return {
+    name: [profile.name, profile.surname].filter(Boolean).join(' '),
+    level: profile.level ?? null,
+    classId,
+    race: profile.race?.name ?? '',
+    guild: profile.guild?.name ?? '',
+    spec: top && CLASSES[classId] && Object.hasOwn(CLASSES[classId].specs, top.name) ? top.name : null,
+  };
+}

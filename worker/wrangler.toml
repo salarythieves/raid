@@ -1,0 +1,18 @@
+name = "raid-schedule-api"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+[vars]
+# 사이트 주소. 쉼표로 여러 개를 적을 수 있고, 경로(/raid)는 빼고 적습니다.
+ALLOWED_ORIGINS = "https://salarythieves.github.io"
+
+# 비밀값은 여기에 적지 않습니다. README의 "비밀값" 항목을 보세요.
+# BLIZZARD_CLIENT_ID, BLIZZARD_CLIENT_SECRET, ADMIN_PASSWORD
+
+[[durable_objects.bindings]]
+name = "BOARD"
+class_name = "Board"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Board"]
