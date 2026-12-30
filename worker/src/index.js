@@ -1,5 +1,5 @@
 import { DurableObject } from 'cloudflare:workers';
-import { cleanRaid, cleanSignup, endAt, fromArmory, keepPick, pickSpec, RuleError, slugOf } from '../../site/rules.js';
+import { cleanRaid, cleanSignup, endAt, fromArmory, goesLast, keepPick, pickSpec, RuleError, slugOf, weekly } from '../../site/rules.js';
 
 const KEEP_DAYS = 60; // 끝난 지 이만큼 지난 일정은 목록에 보내지 않습니다.
 const MAX_SIGNUPS = 80;
@@ -140,10 +140,14 @@ export class Board extends DurableObject {
       if (m === 'GET' && !id) return this.list();
       await this.requireAdmin(req, ip);
       if (m === 'POST' && !id) {
-        const raid = cleanRaid(await body());
-        const newId = crypto.randomUUID();
-        this.sql.exec('INSERT INTO raids (id, date, body) VALUES (?, ?, ?)', newId, raid.date, JSON.stringify(raid));
-        return { id: newId };
+        const input = await body();
+        const raid = cleanRaid(input);
+        const made = weekly(raid.date, input.repeat).map((date) => ({ ...raid, date, id: crypto.randomUUID() }));
+        this.ctx.storage.transactionSync(() => {
+          for (const { id: newId, ...r } of made)
+            this.sql.exec('INSERT INTO raids (id, date, body) VALUES (?, ?, ?)', newId, r.date, JSON.stringify(r));
+        });
+        return { id: made[0].id, count: made.length };
       }
       if (m === 'PUT' && id) {
         const raid = cleanRaid(await body());
@@ -182,9 +186,8 @@ export class Board extends DurableObject {
         if (!row) throw new RuleError('신청을 찾을 수 없습니다.', 404);
         return row;
       };
-      // 역할이 바뀌거나 새로 확정되면 그 역할의 맨 뒤로 갑니다. 이미 자리를 얻은 사람을 밀어내지 않습니다.
       const save = (old, s) => {
-        if (old.role !== s.role)
+        if (goesLast(old, s))
           this.sql.exec('UPDATE signups SET seq = (SELECT MAX(seq) + 1 FROM signups) WHERE id = ?', sid);
         this.sql.exec('UPDATE signups SET slug = ?, body = ? WHERE id = ?', s.slug, JSON.stringify(s), sid);
         return { id: sid };

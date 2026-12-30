@@ -1,7 +1,9 @@
 // 로컬 서버(npm run dev)를 켠 뒤 API=http://127.0.0.1:8787 npm test 로 실행합니다. 운영진 암호는 "test" 기준입니다.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { endAt, headcount, lineup, parseTime, startAt, wantedOf } from '../../site/rules.js';
+import { existsSync } from 'node:fs';
+import { buffsOf } from '../../site/buffs.js';
+import { cleanRaid, endAt, goesLast, headcount, lineup, parseTime, startAt, wantedOf, weekly } from '../../site/rules.js';
 
 const API = process.env.API || 'http://127.0.0.1:8787';
 const call = async (method, path, body, headers = {}) => {
@@ -107,4 +109,72 @@ test('전체 인원은 정원까지만 센다', () => {
   assert.deepEqual(h(list(6, 'dps'), list(2, null)), [8, false, 2, 0]);
   assert.deepEqual(h(list(8, 'dps'), list(3, null)), [9, false, 3, 0]);
   assert.deepEqual(h(list(6, 'dps'), list(3, 'heal'), list(3, null)), [10, true, 1, 2]);
+});
+
+test('구하는 특성의 남은 인원', () => {
+  const r = cleanRaid({ ...raid, wanted: ['11:회복', '1:방어', '11:회복', '99:없음'] });
+  assert.deepEqual(r.wanted, ['1:방어', '11:회복', '11:회복']);
+  const druid = { classId: 11, spec: '회복', role: 'heal' };
+  const left = (...signups) => wantedOf({ ...r, signups }).map((w) => [w.key, w.left, w.filled]);
+  assert.deepEqual(left(druid), [['1:방어', 1, false], ['11:회복', 1, false]]);
+  assert.deepEqual(left(druid, druid, druid), [['1:방어', 1, false], ['11:회복', 0, true]]);
+  assert.deepEqual(left({ ...druid, status: 'absent' })[1], ['11:회복', 2, false]);
+});
+
+test('버프 현황', () => {
+  const board = (...signups) => buffsOf({ raid: 'barrow', slots: { tank: 2, dps: 5, heal: 3 }, signups });
+  // 켜진 칸의 이름. 하나를 골라야 하는 칸은 "가|나"로 적는다
+  const on = (groups, i) => groups[i].cells.filter((c) => c.on).map((c) => c.items.map((b) => b.name).join('|'));
+  const who = (classId, spec, role = 'dps') => ({ classId, spec, role });
+  const pala = who(2, '징벌');
+
+  // 성기사: 왕의 축복이 먼저, 둘이면 힘과 지혜 중 하나, 셋이면 모두
+  assert.deepEqual(on(board(pala), 0), ['왕의 축복']);
+  assert.deepEqual(on(board(pala, pala), 0), ['왕의 축복', '힘의 축복|지혜의 축복']);
+  assert.deepEqual(on(board(pala, pala, pala), 0), ['왕의 축복', '힘의 축복', '지혜의 축복']);
+  assert.deepEqual(board(pala, pala).map((g) => [g.filled, g.total]), [[2, 14], [1, 5], [2, 9]]);
+
+  assert.deepEqual(on(board(who(7, '고양')), 0), ['질풍의 토템|은총의 토템', '대지력 토템']);
+  assert.deepEqual(on(board(who(7, '고양')), 1), ['마나샘 토템']);
+  assert.deepEqual(on(board(who(7, '복원', 'heal')), 1), ['마나샘 토템|마나 해일 토템']);
+  assert.deepEqual(on(board(who(7, '고양'), who(7, '복원', 'heal')), 0), ['질풍의 토템', '은총의 토템', '대지력 토템']);
+
+  // 사기의 외침은 전사가 없으면 드루이드의 위협의 포효로 바뀐다
+  assert.deepEqual(on(board(who(11, '회복', 'heal')), 2), ['요정의 불꽃', '위협의 포효']);
+  assert.deepEqual(on(board(who(11, '회복', 'heal'), who(1, '방어', 'tank')), 2), ['방어구 가르기', '요정의 불꽃', '사기의 외침', '천둥벼락']);
+
+  // 미확정 신청은 고른 특성이 모두 조건에 맞아야 특성 버프로 센다. 불참은 세지 않는다
+  assert.deepEqual(on(board({ classId: 11, spec: null, role: null, specs: ['조화', '야성'] }), 0), ['야생의 징표']);
+  assert.deepEqual(on(board({ ...who(1, '방어', 'tank'), status: 'absent' }), 0), []);
+  // 모든 칸은 합쳐서 빠짐없이 나오고, 그림이 있다
+  for (const g of [...board(), ...board(pala, pala, who(7, '복원', 'heal'), who(9, '고통'))]) {
+    assert.equal(g.cells.flatMap((c) => c.items).length, g.total);
+    for (const b of g.cells.flatMap((c) => c.items)) assert.ok(existsSync(new URL(`../../site/assets/buffs/${b.icon}.webp`, import.meta.url)), b.icon);
+  }
+});
+
+test('매주 반복과 참석 응답', async () => {
+  assert.deepEqual(weekly('2098-12-25', 3), ['2098-12-25', '2099-01-01', '2099-01-08']);
+  assert.equal((await call('POST', '/api/raids', { ...raid, repeat: 13 }, admin))[0], 400);
+  const note = 'repeat ' + Math.random();
+  const [, first] = await call('POST', '/api/raids', { ...raid, note, repeat: 3 }, admin);
+  assert.equal(first.count, 3);
+  const mine = async () => (await call('GET', '/api/raids'))[1].filter((r) => r.note === note);
+  assert.deepEqual((await mine()).map((r) => [r.date, 'repeat' in r]), [['2099-01-02', false], ['2099-01-09', false], ['2099-01-16', false]]);
+
+  const base = `/api/raids/${first.id}/signups`;
+  const get = async () => (await mine()).find((r) => r.id === first.id);
+  const [, a] = await call('POST', base, { ...tank('가 나'), status: 'late' });
+  const [, b] = await call('POST', base, { ...tank('다 라'), status: '이상한 값' });
+  assert.deepEqual((await get()).signups.map((s) => s.status), ['late', undefined]);
+  const own = { 'X-Edit-Token': a.token };
+  await call('PUT', `${base}/${a.id}`, { ...tank('가 나'), status: 'absent' }, own);
+  let l = lineup(await get());
+  assert.deepEqual([l.tank.in.map((s) => s.name), l.tank.wait.length, headcount(await get()).total], [['다 라'], 0, 1]);
+  // 불참에서 돌아오면 맨 뒤로 간다
+  await call('PUT', `${base}/${a.id}`, tank('가 나'), own);
+  l = lineup(await get());
+  assert.deepEqual([l.tank.in[0].name, l.tank.wait[0].name], ['다 라', '가 나']);
+  assert.equal(goesLast({ role: 'dps', status: 'late' }, { role: 'dps' }), false);
+  for (const r of await mine()) assert.equal((await call('DELETE', `/api/raids/${r.id}`, null, admin))[0], 200);
 });
