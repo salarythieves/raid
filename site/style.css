@@ -122,20 +122,20 @@ main{padding-top:64px;scroll-margin-top:0}
 .buffs summary:hover::after{border-color:var(--gold)}
 .buffs summary strong{color:var(--soft)}
 .buffs summary>span{display:flex;flex-wrap:wrap;gap:0 12px;color:var(--muted);font-size:13px}
-.buffs summary b,.buffs h5 b{color:var(--hi)}.buffs b.full{color:#8FDCA0}
+.buffs summary b,.buffs h5 b{color:var(--hi)}
 .buffs h5{display:flex;flex-wrap:wrap;gap:0 7px;align-items:baseline;margin:0;padding:14px 14px 8px;border-top:1px solid var(--line);font-size:14px;color:var(--soft)}
 .buffs h5 small{font-weight:400;font-size:12px;color:var(--dim)}
-.buffs ul{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 12px;margin:0;padding:0 14px 14px;list-style:none}
+.buffs ul{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-flow:dense;gap:10px 12px;margin:0;padding:0 14px 14px;list-style:none}
 .buffs li{display:flex;align-items:center;gap:9px}
-.buffs li img{flex:none;width:34px;height:34px;border-radius:4px;box-shadow:0 0 0 1px #5FAE72}
+.buffs li img{flex:none;width:34px;height:34px;border-radius:4px;box-shadow:0 0 0 1px rgba(255,255,255,.2)}
 .buffs li b,.buffs li small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.35}
 .buffs li b{font-size:14px;font-weight:500;color:var(--hi)}
-.buffs li small{font-size:12px;color:var(--muted)}
-.buffs i,.buffs em{font-style:normal}
-.buffs em{font-weight:700}
-.buffs .pick img{box-shadow:0 0 0 1px var(--gold)}.buffs .pick em{color:var(--gold)}
-.buffs .none img{filter:grayscale(1);opacity:.45;box-shadow:0 0 0 1px rgba(255,255,255,.25)}
-.buffs .none b{color:var(--dim)}.buffs .none em{color:var(--bad)}
+.buffs li small{font-size:11px;color:var(--dim)}
+.buffs .either{grid-column:1/-1}
+.buffs .either img+img{margin-left:-4px}
+.buffs .either b span{color:var(--muted);font-size:12px}
+.buffs .off img{filter:grayscale(1);opacity:.4}
+.buffs .off b{color:var(--dim)}.buffs .off small{color:#77746E}
 .buffs .hint{margin:0;padding:10px 14px 12px;border-top:1px solid var(--line)}
 .need{display:grid;gap:6px;margin-top:10px}
 .need div{display:flex;align-items:center;gap:8px}

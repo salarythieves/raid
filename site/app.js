@@ -1,5 +1,5 @@
 import config from './config.js';
-import { buffsOf, giversOf } from './buffs.js';
+import { buffsOf, giverText } from './buffs.js';
 import { MAX_REPEAT, RAIDS, ROLES, STATUS, CLASSES, endAt, startAt, headcount, lineup, wantedOf, parseTime, slugOf, todayKst, weekly } from './rules.js';
 import { store, session, local, isDemo, isMine, guildMembers } from './store.js';
 
@@ -47,14 +47,13 @@ function wantedHtml(r) {
 const buffOpen = new Set();
 function buffsHtml(r) {
   const groups = buffsOf(r);
-  const givers = (b) => giversOf(b.by).map((g) => `<i style="color:${g.color}">${g.text}</i>`).join('/');
-  const state = { ok: (b) => (b.count > 1 ? ` ${b.count}명` : ''), pick: () => ' <em>택일</em>', none: () => ' <em>필요</em>' };
-  const count = (g) => `<b class="num ${g.filled === g.list.length ? 'full' : ''}">${g.filled}/${g.list.length}</b>`;
+  const count = (g) => `<b class="num">${g.filled}/${g.total}</b>`;
+  const cell = (c) => `<li class="${c.on ? '' : 'off'} ${c.items.length > 1 ? 'either' : ''}">${c.items.map((b) => `<img src="assets/buffs/${b.icon}.webp" alt="" loading="lazy">`).join('')}
+    <div><b>${c.items.map((b) => b.name).join(' <span>또는</span> ')}</b><small>${giverText(c.by)}${c.on ? '' : '<span class="sr"> 없음</span>'}</small></div></li>`;
   return `<details class="buffs" data-id="${r.id}" ${buffOpen.has(r.id) ? 'open' : ''}><summary><strong>버프·디버프</strong>
     <span>${groups.map((g) => `<span>${g.short} ${count(g)}</span>`).join('')}</span></summary>
-    ${groups.map((g) => `<h5>${g.title} ${count(g)}${g.note ? `<small>${g.note}</small>` : ''}</h5><ul>${g.list.map((b) => `<li class="${b.state}"><img src="assets/buffs/${b.icon}.webp" alt="" loading="lazy">
-      <div><b>${b.name}</b><small>${givers(b)}${state[b.state](b)}</small></div></li>`).join('')}</ul>`).join('')}
-    <p class="hint"><b>필요</b>: 줄 사람이 없습니다. <b>택일</b>: 한 사람이 동시에 하나만 쓸 수 있어, 모두 채우려면 사람이 더 필요합니다.</p></details>`;
+    ${groups.map((g) => `<h5>${g.title} ${count(g)}${g.note ? `<small>${g.note}</small>` : ''}</h5><ul>${g.cells.map(cell).join('')}</ul>`).join('')}
+    <p class="hint">흐린 것은 아직 줄 사람이 없는 효과입니다.</p></details>`;
 }
 
 function drawNext() {
