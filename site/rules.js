@@ -7,6 +7,10 @@ export const RAIDS = {
 
 export const ROLES = { tank: '탱커', dps: '딜러', heal: '힐러' };
 
+// 신청할 때 고르는 참석 응답. 불참은 자리를 차지하지 않고 전체 인원에도 들어가지 않습니다.
+export const STATUS = { late: '지각', early: '조퇴', absent: '불참' };
+export const MAX_REPEAT = 12;
+
 // 블리자드 API의 직업 번호와 특성 이름. 값은 그 특성을 골랐을 때 기본으로 잡히는 역할입니다.
 export const CLASSES = {
   1: { name: '전사', color: '#C69B6D', icon: 'warrior', specs: { 무기: 'dps', 분노: 'dps', 방어: 'tank' } },
@@ -72,8 +76,17 @@ export function cleanRaid(input) {
   }
   const total = slots.tank + slots.dps + slots.heal;
   if (total !== def.size) throw new RuleError(`역할 인원 합계가 ${total}명입니다. ${def.size}명으로 맞춰 주세요.`);
-  const wanted = SPEC_KEYS.filter((k) => Array.isArray(input.wanted) && input.wanted.includes(k));
+  // 같은 특성이 여러 번 들어 있으면 그 수만큼 구한다는 뜻입니다.
+  const list = Array.isArray(input.wanted) ? input.wanted : [];
+  const wanted = SPEC_KEYS.flatMap((k) => list.filter((x) => x === k).slice(0, 9));
   return { raid: input.raid, date: input.date, start, end, slots, wanted, note: text(input.note, 200) };
+}
+
+// 매주 반복. 첫 날짜부터 7일 간격으로 count개의 날짜를 만듭니다.
+export function weekly(date, count = 1) {
+  const n = Number(count);
+  if (!Number.isInteger(n) || n < 1 || n > MAX_REPEAT) throw new RuleError(`매주 반복은 ${MAX_REPEAT}주까지 됩니다.`);
+  return Array.from({ length: n }, (_, i) => new Date(Date.parse(date + 'T00:00:00Z') + i * 7 * 864e5).toISOString().slice(0, 10));
 }
 
 export function cleanSignup(input) {
@@ -95,6 +108,7 @@ export function cleanSignup(input) {
     spec: open ? null : specs[0],
     role: open ? null : input.role,
     ...(open && { specs }),
+    ...(Object.hasOwn(STATUS, input.status) && { status: input.status }),
     level: Number.isInteger(level) && level > 0 && level <= 60 ? level : null,
     note: text(input.note, 60),
   };
@@ -106,9 +120,13 @@ export function keepPick(s, old) {
   return same ? { ...s, spec: old.spec, role: old.role } : s;
 }
 
+// 역할이 바뀌거나 새로 확정되거나 불참에서 돌아오면 그 역할의 맨 뒤로 갑니다. 이미 자리를 얻은 사람을 밀어내지 않습니다.
+export const goesLast = (old, s) => old.role !== s.role || (old.status === 'absent' && s.status !== 'absent');
+
 // 운영진이 신청자가 고른 특성 중 하나를 확정합니다. spec이 비어 있으면 확정을 풉니다.
 export function pickSpec(s, input) {
   if (!s.specs) throw new RuleError('특성을 여러 개 고른 신청만 확정할 수 있습니다.');
+  if (s.status === 'absent') throw new RuleError('불참으로 응답한 신청입니다.');
   if (!input?.spec) return { ...s, spec: null, role: null };
   if (!s.specs.includes(input.spec)) throw new RuleError('신청자가 고른 특성 중에서 선택하세요.');
   if (!Object.hasOwn(ROLES, input.role)) throw new RuleError('역할을 선택하세요.');
@@ -119,7 +137,7 @@ export function pickSpec(s, input) {
 export function lineup(raid) {
   const out = {};
   for (const role of Object.keys(ROLES)) {
-    const all = raid.signups.filter((s) => s.role === role);
+    const all = raid.signups.filter((s) => s.role === role && s.status !== 'absent');
     out[role] = { slots: raid.slots[role], in: all.slice(0, raid.slots[role]), wait: all.slice(raid.slots[role]) };
   }
   return out;
@@ -129,18 +147,21 @@ export function lineup(raid) {
 export function headcount(raid) {
   const { size } = RAIDS[raid.raid];
   const seated = Object.values(lineup(raid)).reduce((n, l) => n + l.in.length, 0);
-  const open = raid.signups.filter((s) => !s.role);
+  const open = raid.signups.filter((s) => !s.role && s.status !== 'absent');
   const room = Math.max(0, size - seated);
   const total = seated + Math.min(open.length, room);
   return { size, total, full: total >= size, open: open.slice(0, room), over: open.slice(room) };
 }
 
-// 구하는 특성마다, 자리를 얻은 신청자 중에 그 특성이 있는지 표시합니다. 대기자는 세지 않습니다.
+// 구하는 특성마다, 자리를 얻은 신청자를 빼고 몇 명이 남았는지 셉니다. 대기자와 미확정 신청은 세지 않습니다.
 export function wantedOf(raid) {
-  const got = new Set(Object.values(lineup(raid)).flatMap((l) => l.in).map((s) => `${s.classId}:${s.spec}`));
-  return (raid.wanted || []).filter((k) => SPEC_KEYS.includes(k)).map((key) => {
+  const got = Object.values(lineup(raid)).flatMap((l) => l.in).map((s) => `${s.classId}:${s.spec}`);
+  const wanted = raid.wanted || [];
+  return SPEC_KEYS.filter((k) => wanted.includes(k)).map((key) => {
     const [classId, spec] = key.split(':');
-    return { key, classId: Number(classId), spec, filled: got.has(key) };
+    const need = wanted.filter((k) => k === key).length;
+    const left = Math.max(0, need - got.filter((k) => k === key).length);
+    return { key, classId: Number(classId), spec, need, left, filled: !left };
   });
 }
 

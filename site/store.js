@@ -1,5 +1,5 @@
 import config from './config.js';
-import { cleanRaid, cleanSignup, CLASSES, endAt, keepPick, pickSpec, RuleError, slugOf, todayKst } from './rules.js';
+import { cleanRaid, cleanSignup, CLASSES, endAt, goesLast, keepPick, pickSpec, RuleError, slugOf, todayKst, weekly } from './rules.js';
 
 export const local = {
   get(key, fallback) {
@@ -96,7 +96,11 @@ const demo = {
   async saveRaid(input, id) {
     const raid = cleanRaid(input);
     if (id) Object.assign(demo.find(id), raid);
-    else demo.load().push({ id: (id = crypto.randomUUID()), ...raid, signups: [] });
+    else {
+      const made = weekly(raid.date, input.repeat).map((date) => ({ id: crypto.randomUUID(), ...raid, date, signups: [] }));
+      demo.load().push(...made);
+      id = made[0].id;
+    }
     demo.save();
     return { id };
   },
@@ -111,7 +115,7 @@ const demo = {
     if (raid.signups.some((x) => x.slug === s.slug && x.id !== id)) throw new RuleError('이미 이 일정에 신청한 캐릭터입니다.');
     const i = raid.signups.findIndex((x) => x.id === id);
     if (i >= 0) s = keepPick(s, raid.signups[i]);
-    if (i >= 0 && raid.signups[i].role === s.role) raid.signups[i] = { id, ...s };
+    if (i >= 0 && !goesLast(raid.signups[i], s)) raid.signups[i] = { id, ...s };
     else {
       if (i >= 0) raid.signups.splice(i, 1);
       else remember((id = crypto.randomUUID()), 'demo');
@@ -125,7 +129,7 @@ const demo = {
     const old = raid.signups.find((x) => x.id === id);
     if (!old) throw new RuleError('신청을 찾을 수 없습니다.');
     const s = pickSpec(old, pick);
-    if (s.role === old.role) Object.assign(old, s);
+    if (!goesLast(old, s)) Object.assign(old, s);
     else raid.signups = [...raid.signups.filter((x) => x !== old), s];
     demo.save();
     return { id };
