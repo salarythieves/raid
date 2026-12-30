@@ -22,10 +22,9 @@ h1,h2,h3,.num{font-family:'Manrope','Noto Sans KR',sans-serif}
 .hop:hover{border-color:var(--gold);background:rgba(217,178,95,.12)}
 .nav{display:flex;gap:36px;font-size:14px}
 .nav a{color:var(--muted);text-decoration:none}.nav a:hover{color:var(--ink)}
-.acts,.step{display:flex;gap:8px}
+.step{display:flex;gap:8px}
 .pill{min-height:44px;padding:0 18px;border-radius:999px;border:1px solid rgba(255,255,255,.22);background:transparent;font-size:14px;white-space:nowrap}
 .pill:hover:not(:disabled){border-color:var(--gold)}
-.pill.quiet{border-color:transparent;color:var(--muted)}
 .pill.gold{background:var(--gold);border-color:var(--gold);color:#17130A;font-weight:700}
 .pill.gold:hover:not(:disabled){background:#E6C478}
 .pill.sq{width:44px;padding:0;font-size:20px;line-height:1}
@@ -184,11 +183,10 @@ footer{margin-top:72px;padding:24px 0 48px;border-top:1px solid var(--line);font
 @media(max-width:720px){
   .wrap{padding:0 18px}
   .nav{display:none}
-  /* 버튼이 둘째 줄로 내려가도 첫 줄의 높이는 길드 현황판과 같게 둡니다. */
-  .top{flex-wrap:wrap;align-content:flex-start;gap:4px 8px;padding:15.5px 0 10px}
-  .brand{gap:10px;min-height:44px}.brand img{height:40px}
+  .top{flex-wrap:wrap;align-content:center;gap:4px 10px;padding:12px 0}
+  .brand{gap:10px}.brand img{height:40px}
   .hop{padding:0 10px}
-  .acts{gap:0;margin-left:auto}.acts .pill{padding:0 11px}.acts .quiet{padding:0 6px}
+  .top .pill{padding:0 13px}
   .next{margin-top:20px;grid-template-columns:minmax(0,1fr)}
   .next .l{border-right:0;padding:20px 0 0;background:none}.next .r{padding:14px 0 22px}
   main{padding-top:44px}
