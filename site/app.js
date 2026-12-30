@@ -151,6 +151,7 @@ const raidUrl = (id) => location.href.split('#')[0] + '#raid-' + id;
 
 let drawn = '';
 function draw() {
+  $('new').textContent = S.admin ? '일정 만들기' : '일정 관리';
   drawNext(); drawCalendar(); drawPanel();
   drawn = JSON.stringify(S.raids);
 }
@@ -227,9 +228,9 @@ function textDialog(text) {
   form.querySelector('textarea').select();
 }
 
-// 한 번 확인하면 새로고침할 때까지 일정 수정, 복사, 특성 확정 버튼도 보입니다.
+// 한 번 확인하면 새로고침할 때까지 일정 만들기, 수정, 복사, 특성 확정 버튼이 보입니다.
 function loginDialog(then) {
-  const form = openDialog(`<h2 id="dlgt">운영진 확인</h2><p class="sub">확인하면 일정 수정, 일정 복사, 특성 확정 버튼도 보입니다.</p>
+  const form = openDialog(`<h2 id="dlgt">일정 관리</h2><p class="sub">운영진 암호를 넣으면 일정을 만들고 고치거나 특성을 확정할 수 있습니다.</p>
     <label class="f"><span>운영진 암호</span><input id="pw" type="password" autocomplete="current-password" required></label>${ending('확인')}`, async () => {
     session.password = form.querySelector('#pw').value;
     try { await store.login(); } catch (e) { session.password = ''; throw e; }
@@ -503,7 +504,7 @@ const move = (n) => {
 $('prev').onclick = () => move(-1);
 $('fwd').onclick = () => move(1);
 $('today').onclick = () => acts.day({ id: todayKst() });
-$('new').onclick = () => raidDialog();
+$('new').onclick = () => (S.admin ? raidDialog() : loginDialog(() => toast('이제 일정을 만들고 고칠 수 있습니다.')));
 
 $('guild').textContent = config.guild;
 $('demo').hidden = !isDemo;
