@@ -1,5 +1,5 @@
 import config from './config.js';
-import { RAIDS, ROLES, CLASSES, endAt, startAt, lineup, wantedOf, parseTime, slugOf, todayKst } from './rules.js';
+import { RAIDS, ROLES, CLASSES, endAt, startAt, headcount, lineup, wantedOf, parseTime, slugOf, todayKst } from './rules.js';
 import { store, session, local, isDemo, isMine, guildMembers } from './store.js';
 
 const $ = (id) => document.getElementById(id);
@@ -16,6 +16,11 @@ let guild = [];
 
 // ---------- 그리기 ----------
 const shown = () => S.raids.filter((r) => S.filter === 'all' || r.raid === S.filter);
+
+function totalHtml(r, label = '') {
+  const { total, size, full } = headcount(r);
+  return `<span class="total num ${full ? 'full' : ''}">${label}${total}/${size}</span>`;
+}
 
 function rolesHtml(r) {
   const l = lineup(r);
@@ -42,7 +47,7 @@ function drawNext() {
   $('next').className = 'next ' + (r ? r.raid : 'none');
   $('next').innerHTML = r
     ? `<div class="l"><span>${startAt(r) <= Date.now() ? '진행 중' : '다음 레이드'}</span><b>${dayText(r.date)}</b></div>
-       <div class="r"><div class="what"><b style="color:var(--c)">${RAIDS[r.raid].name}</b><span class="num">${span(r)}</span></div>${rolesHtml(r)}
+       <div class="r"><div class="what"><b style="color:var(--c)">${RAIDS[r.raid].name}</b><span class="num">${span(r)}</span>${totalHtml(r, '전체 ')}</div>${rolesHtml(r)}
        <button class="pill" type="button" data-act="show" data-id="${r.id}">자세히 보기</button></div>`
     : `<div class="l"><span>다음 레이드</span><b>${S.loaded ? '없음' : '확인 중'}</b></div><div class="r">${esc(S.error) || (S.loaded ? '예정된 일정이 없습니다.' : '일정을 불러오는 중입니다.')}</div>`;
 }
@@ -61,10 +66,7 @@ function drawCalendar() {
     const list = shown().filter((r) => r.date === date).sort((a, b) => startAt(a) - startAt(b));
     const cls = [date.slice(0, 7) !== S.month && 'out', date === today && 'now', date < today && 'past'].filter(Boolean).join(' ');
     h += `<button type="button" class="day ${cls}" data-act="day" data-id="${date}" aria-pressed="${date === S.day}" aria-label="${dayText(date)}, 일정 ${list.length}개">
-      <span class="num">${Number(date.slice(8))}</span>${list.map((r) => {
-        const l = Object.values(lineup(r));
-        return `<span class="ev ${r.raid}"><b>${RAIDS[r.raid].name}</b><span class="num">${r.start} · ${l.reduce((n, x) => n + x.in.length, 0)}/${RAIDS[r.raid].size}</span></span>`;
-      }).join('')}</button>`;
+      <span class="num">${Number(date.slice(8))}</span>${list.map((r) => `<span class="ev ${r.raid}"><b>${RAIDS[r.raid].name}</b><span class="num">${r.start}</span> ${totalHtml(r)}</span>`).join('')}</button>`;
   }
   $('cal').innerHTML = h + '</div>';
 }
@@ -72,16 +74,18 @@ function drawCalendar() {
 function whoHtml(r, s, wait, live) {
   const c = CLASSES[s.classId];
   const own = isMine(s.id);
-  return `<div class="who ${wait ? 'wait' : ''}">${icon(s.classId)}<div><b style="color:${c.color}">${esc(s.name)}</b>
-    <small>${esc(s.spec)} ${c.name}${s.level ? ` · ${s.level}레벨` : ''}${s.note ? ` · ${esc(s.note)}` : ''}</small></div>
-    ${wait ? `<em>대기 ${wait}</em>` : ''}${live && (own || S.admin) ? `<button type="button" data-act="edit" data-id="${r.id}" data-sid="${s.id}">${own ? '내 신청 변경' : '변경'}</button>` : ''}</div>`;
+  const pick = S.admin && s.specs;
+  return `<div class="who ${wait ? 'wait' : ''} ${s.role ? '' : 'unset'}">${icon(s.classId)}<div><b style="color:${c.color}">${esc(s.name)}</b>
+    <small>${esc(s.spec || s.specs.join('/'))} ${c.name}${s.level ? ` · ${s.level}레벨` : ''}${s.note ? ` · ${esc(s.note)}` : ''}</small></div>
+    ${wait ? `<em>대기 ${wait}</em>` : ''}${live && pick ? `<button type="button" class="${s.role ? '' : 'pick'}" data-act="pick" data-id="${r.id}" data-sid="${s.id}">${s.role ? '확정 변경' : '특성 확정'}</button>` : ''}${live && (own || (S.admin && !pick)) ? `<button type="button" data-act="edit" data-id="${r.id}" data-sid="${s.id}">${own ? '내 신청 변경' : '변경'}</button>` : ''}</div>`;
 }
 
 function raidHtml(r) {
   const live = endAt(r) > Date.now();
   const hours = (endAt(r) - startAt(r)) / 36e5;
   const l = lineup(r);
-  return `<article class="raid ${r.raid}"><h3>${RAIDS[r.raid].name} <small>${RAIDS[r.raid].size}인</small></h3>
+  const { open, over } = headcount(r);
+  return `<article class="raid ${r.raid}"><div class="title"><h3>${RAIDS[r.raid].name} <small>${RAIDS[r.raid].size}인</small></h3>${totalHtml(r, '전체 ')}</div>
     <div class="when num">${span(r)} <small>${Math.floor(hours) ? Math.floor(hours) + '시간' : ''} ${hours % 1 ? Math.round((hours % 1) * 60) + '분' : ''}</small></div>
     ${r.note ? `<p class="memo">${esc(r.note)}</p>` : ''}${rolesHtml(r)}${wantedHtml(r)}
     <button class="pill gold go" type="button" data-act="join" data-id="${r.id}" ${live ? '' : 'disabled'}>${live ? '참석 신청' : '끝난 일정'}</button>
@@ -91,6 +95,9 @@ function raidHtml(r) {
         ${got.map((s) => whoHtml(r, s, 0, live)).join('')}${slots > got.length ? `<div class="open">${slots - got.length}자리 남음</div>` : ''}
         ${wait.map((s, i) => whoHtml(r, s, i + 1, live)).join('')}</section>`;
     }).join('')}
+    ${open.length + over.length ? `<section class="role"><h4>특성 미확정<span class="num">${open.length + over.length}명</span></h4>
+      ${open.map((s) => whoHtml(r, s, 0, live)).join('')}${over.map((s, i) => whoHtml(r, s, i + 1, live)).join('')}
+      <p class="hint">운영진이 특성을 하나 확정하면 역할 자리를 얻습니다.</p></section>` : ''}
     <div class="tools"><button class="pill" type="button" data-act="link" data-id="${r.id}">링크 복사</button>${S.admin ? `<button class="pill" type="button" data-act="raid" data-id="${r.id}">일정 수정</button>` : ''}</div></article>`;
 }
 
@@ -233,14 +240,45 @@ function raidDialog(id) {
   sum();
 }
 
+// 여러 특성으로 신청한 사람의 특성 하나를 운영진이 확정합니다.
+function pickDialog(raidId, sid) {
+  const raid = S.raids.find((r) => r.id === raidId);
+  const s = raid?.signups.find((x) => x.id === sid);
+  if (!s?.specs) return;
+  const c = CLASSES[s.classId];
+  const v = { spec: s.spec, role: s.role };
+  const form = openDialog(`<h2 id="dlgt">특성 확정</h2><p class="sub"><b style="color:${c.color}">${esc(s.name)}</b> ${c.name}${s.note ? `, ${esc(s.note)}` : ''}</p>
+    <fieldset><legend>신청한 특성</legend><div class="opts" id="pspec">${s.specs.map((n) => `<button type="button" data-v="${n}" style="--c:${c.color}">${n}</button>`).join('')}${s.role ? '<button type="button" data-v="">미확정</button>' : ''}</div></fieldset>
+    <fieldset id="proles"><legend>맡을 역할</legend><div class="opts" id="prole">${Object.entries(ROLES).map(([k, n]) => `<button type="button" data-v="${k}">${n}</button>`).join('')}</div><p class="msg" id="pslot"></p></fieldset>${ending(s.role ? '저장' : '확정', '신청 취소')}`, async () => {
+    if (!v.spec && !s.role) throw new Error('확정할 특성을 고르세요.');
+    await store.pickSignup(raidId, sid, v);
+    dlg.close();
+    await load();
+    toast(v.spec ? `${s.name}: ${v.spec} ${ROLES[v.role]}로 확정했습니다.` : '확정을 풀었습니다.');
+  });
+  const q = (x) => form.querySelector('#' + x);
+  const paint = () => {
+    for (const b of q('pspec').children) b.setAttribute('aria-pressed', b.dataset.v === (v.spec ?? (s.role ? '' : null)));
+    for (const b of q('prole').children) b.setAttribute('aria-pressed', b.dataset.v === v.role);
+    q('proles').hidden = !v.spec;
+    const l = v.role && v.role !== s.role && lineup(raid)[v.role];
+    q('pslot').textContent = !l ? '' : l.in.length < l.slots ? `${ROLES[v.role]} ${l.slots - l.in.length}자리 남음` : `${ROLES[v.role]} 자리가 찼습니다. 확정하면 대기로 들어갑니다.`;
+  };
+  const choose = (box, fn) => { q(box).onclick = (e) => { const b = e.target.closest('button'); if (b) { fn(b.dataset.v); paint(); } }; };
+  choose('pspec', (n) => { v.spec = n || null; v.role = n ? c.specs[n] : null; });
+  choose('prole', (k) => { v.role = k; });
+  armDelete(form, async () => { await store.deleteSignup(raidId, sid); toast('신청을 취소했습니다.'); });
+  paint();
+}
+
 function signDialog(raidId, sid, want) {
   const raid = S.raids.find((r) => r.id === raidId);
   const old = raid?.signups.find((s) => s.id === sid);
   if (!raid || (sid && !old)) return;
-  const v = old ? { ...old } : { name: '', classId: null, spec: null, role: null, level: null, note: '' };
+  const v = old ? { ...old, specs: old.specs || [old.spec] } : { name: '', classId: null, specs: [], role: null, level: null, note: '' };
   if (want) {
     const [k, spec] = want.split(':');
-    Object.assign(v, { classId: Number(k), spec, role: CLASSES[k].specs[spec] });
+    Object.assign(v, { classId: Number(k), specs: [spec], role: CLASSES[k].specs[spec] });
   }
   let verified = old ? slugOf(old.name) : '';
   const recent = local.get('me', []).filter((c) => Object.hasOwn(CLASSES, c.classId));
@@ -249,38 +287,46 @@ function signDialog(raidId, sid, want) {
       <div class="look"><input id="sname" maxlength="40" autocomplete="off" placeholder="예: 새벽 방패" value="${esc(v.name)}"><button class="pill" type="button" id="slook">조회</button></div>
       <div class="sug" id="ssug"></div><p class="msg" id="sinfo" role="status"></p></div>
     <fieldset><legend>직업</legend><div class="opts" id="scls">${Object.entries(CLASSES).map(([k, c]) => `<button type="button" data-v="${k}" style="--c:${c.color}">${icon(k)}${c.name}</button>`).join('')}</div></fieldset>
-    <fieldset id="sspecs"><legend>특성</legend><div class="opts" id="sspec"></div></fieldset>
-    <fieldset><legend>맡을 역할</legend><div class="opts" id="srole">${Object.entries(ROLES).map(([k, n]) => `<button type="button" data-v="${k}">${n}</button>`).join('')}</div><p class="msg" id="sslot"></p></fieldset>
+    <fieldset id="sspecs"><legend>특성 (여러 개 고를 수 있습니다)</legend><div class="opts" id="sspec"></div><p class="msg" id="sopen"></p></fieldset>
+    <fieldset id="sroles"><legend>맡을 역할</legend><div class="opts" id="srole">${Object.entries(ROLES).map(([k, n]) => `<button type="button" data-v="${k}">${n}</button>`).join('')}</div><p class="msg" id="sslot"></p></fieldset>
     <label class="f"><span>메모 (선택)</span><input id="snote" maxlength="60" placeholder="늦참, 다른 역할 가능 등" value="${esc(v.note)}"></label>${ending(old ? '저장' : '신청하기', old && '신청 취소')}`, async () => {
     const s = { ...v, name: q('sname').value, note: q('snote').value };
     const { id } = await store.saveSignup(raidId, s, sid);
     if (!old || isMine(sid)) {
-      const me = { name: s.name, classId: s.classId, spec: s.spec, role: s.role, level: s.level };
+      const me = { name: s.name, classId: s.classId, specs: s.specs, role: s.role, level: s.level };
       local.set('me', [me, ...recent.filter((c) => slugOf(c.name) !== slugOf(me.name))].slice(0, 5));
     }
     dlg.close();
     await load();
     const r = S.raids.find((x) => x.id === raidId);
-    const waiting = r && lineup(r)[s.role].wait.findIndex((x) => x.id === id) + 1;
-    toast(waiting ? `${ROLES[s.role]} 대기 ${waiting}번입니다. 자리가 나면 자동으로 올라갑니다.` : old ? '신청을 바꿨습니다.' : '참석 신청을 마쳤습니다.');
+    const role = r?.signups.find((x) => x.id === id)?.role;
+    const waiting = role && lineup(r)[role].wait.findIndex((x) => x.id === id) + 1;
+    toast(r && !role ? '신청했습니다. 운영진이 특성을 확정하면 자리를 얻습니다.' : waiting ? `${ROLES[role]} 대기 ${waiting}번입니다. 자리가 나면 자동으로 올라갑니다.` : old ? '신청을 바꿨습니다.' : '참석 신청을 마쳤습니다.');
   });
   const q = (x) => form.querySelector('#' + x);
-  const mark = (box, val) => { for (const b of q(box).children) b.setAttribute('aria-pressed', b.dataset.v === String(val)); };
+  const mark = (box, ...vals) => { for (const b of q(box).children) b.setAttribute('aria-pressed', vals.map(String).includes(b.dataset.v)); };
   const info = (t, cls = '') => { q('sinfo').className = 'msg ' + cls; q('sinfo').textContent = t; };
 
   function paint() {
     mark('scls', v.classId);
     q('sspecs').hidden = !v.classId;
     if (v.classId) q('sspec').innerHTML = Object.keys(CLASSES[v.classId].specs).map((n) => `<button type="button" data-v="${n}">${n}</button>`).join('');
-    mark('sspec', v.spec);
+    mark('sspec', ...v.specs);
     mark('srole', v.role);
+    const many = v.specs.length > 1;
+    const kept = many && old?.role && old.classId === v.classId && old.specs?.length === v.specs.length && old.specs.every((n) => v.specs.includes(n));
+    q('sroles').hidden = many;
+    q('sopen').textContent = kept ? `운영진이 ${old.spec} ${ROLES[old.role]}로 확정했습니다. 캐릭터나 특성을 바꾸면 다시 확정받아야 합니다.`
+      : many ? '운영진이 하나를 확정할 때까지 전체 인원에만 들어갑니다.' : '';
     const l = v.role && lineup({ ...raid, signups: raid.signups.filter((s) => s.id !== sid) })[v.role];
     const keeps = old && old.role === v.role && !lineup(raid)[v.role].wait.some((s) => s.id === sid);
     q('sslot').textContent = !l || keeps ? '' : l.in.length < l.slots ? `${ROLES[v.role]} ${l.slots - l.in.length}자리 남음` : `${ROLES[v.role]} 자리가 찼습니다. 대기로 신청됩니다.`;
   }
+  const defaultRole = () => (v.specs.length === 1 ? CLASSES[v.classId].specs[v.specs[0]] : null);
   function pick(c) {
     q('sname').value = c.name;
-    Object.assign(v, { classId: c.classId, spec: c.spec, level: c.level ?? null, role: c.role || (c.spec ? CLASSES[c.classId].specs[c.spec] : null) });
+    Object.assign(v, { classId: c.classId, specs: c.specs || (c.spec ? [c.spec] : []), level: c.level ?? null });
+    v.role = c.role || defaultRole();
     verified = slugOf(c.name);
     paint();
   }
@@ -307,7 +353,8 @@ function signDialog(raidId, sid, want) {
       const c = await store.character(name);
       if (n !== asked) return;
       if (!Object.hasOwn(CLASSES, c.classId)) throw new Error('직업을 읽지 못했습니다. 직접 골라 주세요.');
-      pick(c);
+      // 이미 여러 특성을 골라 두었으면 조회 결과로 덮지 않습니다.
+      pick({ ...c, specs: c.classId === v.classId && v.specs.length > 1 ? v.specs : undefined });
       info([`${c.level}레벨`, c.race, CLASSES[c.classId].name, c.guild && `<${c.guild}>`].filter(Boolean).join(' ') + (c.spec ? '' : ', 특성은 직접 골라 주세요.'), 'ok');
       suggest();
     } catch (e) {
@@ -325,8 +372,8 @@ function signDialog(raidId, sid, want) {
     suggest();
   };
   const choose = (box, fn) => { q(box).onclick = (e) => { const b = e.target.closest('button'); if (b) { fn(b.dataset.v); paint(); } }; };
-  choose('scls', (k) => { if (Number(k) !== v.classId) Object.assign(v, { classId: Number(k), spec: null, role: null }); });
-  choose('sspec', (n) => { v.spec = n; v.role = CLASSES[v.classId].specs[n]; });
+  choose('scls', (k) => { if (Number(k) !== v.classId) Object.assign(v, { classId: Number(k), specs: [], role: null }); });
+  choose('sspec', (n) => { v.specs = v.specs.includes(n) ? v.specs.filter((x) => x !== n) : [...v.specs, n]; v.role = defaultRole(); });
   choose('srole', (k) => { v.role = k; });
   armDelete(form, async () => { await store.deleteSignup(raidId, sid); toast('신청을 취소했습니다.'); });
   paint();
@@ -345,6 +392,7 @@ const acts = {
   },
   join: (d) => signDialog(d.id, null, d.want),
   edit: (d) => signDialog(d.id, d.sid),
+  pick: (d) => pickDialog(d.id, d.sid),
   raid: (d) => raidDialog(d.id),
   link: async (d) => {
     const url = location.href.split('#')[0] + '#raid-' + d.id;

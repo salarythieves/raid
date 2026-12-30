@@ -81,18 +81,38 @@ export function cleanSignup(input) {
   if (!name) throw new RuleError('캐릭터 이름을 입력하세요.');
   const cls = Object.hasOwn(CLASSES, input.classId) ? CLASSES[input.classId] : null;
   if (!cls) throw new RuleError('직업을 선택하세요.');
-  if (!Object.hasOwn(cls.specs, input.spec)) throw new RuleError('특성을 선택하세요.');
-  if (!Object.hasOwn(ROLES, input.role)) throw new RuleError('역할을 선택하세요.');
+  const chosen = Array.isArray(input.specs) ? input.specs : [input.spec];
+  const specs = Object.keys(cls.specs).filter((n) => chosen.includes(n));
+  if (!specs.length) throw new RuleError('특성을 선택하세요.');
+  // 특성을 여러 개 고르면 운영진이 하나를 확정할 때까지 특성과 역할이 비어 있습니다.
+  const open = specs.length > 1;
+  if (!open && !Object.hasOwn(ROLES, input.role)) throw new RuleError('역할을 선택하세요.');
   const level = Number(input.level);
   return {
     name,
     slug: slugOf(name),
     classId: Number(input.classId),
-    spec: input.spec,
-    role: input.role,
+    spec: open ? null : specs[0],
+    role: open ? null : input.role,
+    ...(open && { specs }),
     level: Number.isInteger(level) && level > 0 && level <= 60 ? level : null,
     note: text(input.note, 60),
   };
+}
+
+// 신청자가 메모만 고쳤을 때처럼 캐릭터와 고른 특성이 그대로면 운영진의 확정을 지킵니다.
+export function keepPick(s, old) {
+  const same = s.specs && old.role && old.slug === s.slug && old.classId === s.classId && String(old.specs) === String(s.specs);
+  return same ? { ...s, spec: old.spec, role: old.role } : s;
+}
+
+// 운영진이 신청자가 고른 특성 중 하나를 확정합니다. spec이 비어 있으면 확정을 풉니다.
+export function pickSpec(s, input) {
+  if (!s.specs) throw new RuleError('특성을 여러 개 고른 신청만 확정할 수 있습니다.');
+  if (!input?.spec) return { ...s, spec: null, role: null };
+  if (!s.specs.includes(input.spec)) throw new RuleError('신청자가 고른 특성 중에서 선택하세요.');
+  if (!Object.hasOwn(ROLES, input.role)) throw new RuleError('역할을 선택하세요.');
+  return { ...s, spec: input.spec, role: input.role };
 }
 
 // 먼저 신청한 순서대로 자리를 채우고, 자리가 없으면 대기로 둡니다. 취소가 생기면 대기 1번이 자동으로 올라옵니다.
@@ -103,6 +123,16 @@ export function lineup(raid) {
     out[role] = { slots: raid.slots[role], in: all.slice(0, raid.slots[role]), wait: all.slice(raid.slots[role]) };
   }
   return out;
+}
+
+// 전체 인원. 자리를 얻은 사람에 특성 미확정 신청을 더합니다. 정원을 넘는 미확정 신청(over)과 역할 대기자는 세지 않습니다.
+export function headcount(raid) {
+  const { size } = RAIDS[raid.raid];
+  const seated = Object.values(lineup(raid)).reduce((n, l) => n + l.in.length, 0);
+  const open = raid.signups.filter((s) => !s.role);
+  const room = Math.max(0, size - seated);
+  const total = seated + Math.min(open.length, room);
+  return { size, total, full: total >= size, open: open.slice(0, room), over: open.slice(room) };
 }
 
 // 구하는 특성마다, 자리를 얻은 신청자 중에 그 특성이 있는지 표시합니다. 대기자는 세지 않습니다.
