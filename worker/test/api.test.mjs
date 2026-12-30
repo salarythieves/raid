@@ -1,6 +1,7 @@
 // 로컬 서버(npm run dev)를 켠 뒤 API=http://127.0.0.1:8787 npm test 로 실행합니다. 운영진 암호는 "test" 기준입니다.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import { buffsOf } from '../../site/buffs.js';
 import { cleanRaid, endAt, goesLast, headcount, lineup, parseTime, startAt, wantedOf, weekly } from '../../site/rules.js';
 
@@ -135,6 +136,12 @@ test('버프 현황', () => {
   assert.deepEqual(['야생의 징표', '무리의 우두머리', '달빛야수 오라'].map(s), ['ok', 'none', 'none']);
   s = state([{ classId: 1, spec: '방어', role: 'tank', status: 'absent' }]);
   assert.equal(s('전투의 외침'), 'none');
+
+  // 성기사 한 명은 축복 셋 중 하나만 채운다
+  const filled = (...ids) => buffsOf({ raid: 'barrow', slots: { tank: 2, dps: 5, heal: 3 }, signups: ids.map((classId) => ({ classId, spec: '기타', role: 'dps' })) }).map((g) => g.filled);
+  assert.deepEqual(filled(2), [1, 1, 1]);
+  assert.deepEqual(filled(2, 2, 2, 7), [5, 2, 2]);
+  assert.ok(buffsOf({ raid: 'barrow', slots: { tank: 2, dps: 5, heal: 3 }, signups: [] }).flatMap((g) => g.list).every((b) => existsSync(new URL(`../../site/assets/buffs/${b.icon}.webp`, import.meta.url))));
 });
 
 test('매주 반복과 참석 응답', async () => {

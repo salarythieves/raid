@@ -5,7 +5,7 @@
 ```
 site/      GitHub Pages로 올라가는 화면
   rules.js   레이드 종류, 기본 인원, 직업과 특성 (화면과 서버가 함께 씀)
-  buffs.js   버프와 디버프 목록, 적용 범위, 줄 수 있는 직업
+  buffs.js   버프와 디버프 목록, 아이콘, 적용 범위, 줄 수 있는 직업
   config.js  길드 이름, 길드원 추천 목록 주소
 worker/    일정과 신청을 저장하고 전투정보실을 조회하는 서버 (Cloudflare Worker)
 .github/workflows/deploy.yml   main에 올리면 서버와 화면을 함께 배포
