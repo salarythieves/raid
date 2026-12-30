@@ -1,5 +1,5 @@
 import config from './config.js';
-import { buffsOf, giverText } from './buffs.js';
+import { ICONS, buffsOf, giverText } from './buffs.js';
 import { MAX_REPEAT, RAIDS, ROLES, STATUS, CLASSES, endAt, startAt, headcount, lineup, wantedOf, parseTime, slugOf, todayKst, weekly } from './rules.js';
 import { store, session, local, isDemo, isMine, guildMembers } from './store.js';
 
@@ -43,18 +43,23 @@ function wantedHtml(r) {
   }).join('')}</div></div>`;
 }
 
-// 버프와 디버프 현황. 평소에는 접혀 있고, 화면을 다시 그려도 펼친 상태를 지킵니다.
+// 버프와 디버프 현황. 평소에는 한 줄로 접혀 있고, 화면을 다시 그려도 펼친 상태를 지킵니다.
+// 펼치면 아이콘만 보이고, 누르거나 마우스를 올린 것의 이름과 줄 수 있는 직업이 제목 옆에 나옵니다.
 const buffOpen = new Set();
 function buffsHtml(r) {
   const groups = buffsOf(r);
-  const count = (g) => `<b class="num">${g.filled}/${g.total}</b>`;
-  const cell = (c) => `<li class="${c.on ? '' : 'off'} ${c.items.length > 1 ? 'either' : ''}">${c.items.map((b) => `<img src="assets/buffs/${b.icon}.webp" alt="" loading="lazy">`).join('')}
-    <div><b>${c.items.map((b) => b.name).join(' <span>또는</span> ')}</b><small>${giverText(c.by)}${c.on ? '' : '<span class="sr"> 없음</span>'}</small></div></li>`;
-  return `<details class="buffs" data-id="${r.id}" ${buffOpen.has(r.id) ? 'open' : ''}><summary><strong>버프·디버프</strong>
-    <span>${groups.map((g) => `<span>${g.short} ${count(g)}</span>`).join('')}</span></summary>
-    ${groups.map((g) => `<h5>${g.title} ${count(g)}${g.note ? `<small>${g.note}</small>` : ''}</h5><ul>${g.cells.map(cell).join('')}</ul>`).join('')}
-    <p class="hint">흐린 것은 아직 줄 사람이 없는 효과입니다.</p></details>`;
+  const count = (g) => `<b class="num">${g.filled}/${g.list.length}</b>`;
+  const cell = (b) => {
+    const tip = `${b.name} · ${giverText(b.by)}`;
+    return `<button type="button" class="${b.on ? '' : 'off'}" style="--i:${ICONS.indexOf(b.icon)}" data-tip="${tip}" aria-label="${tip}${b.on ? '' : ' · 없음'}"></button>`;
+  };
+  return `<details class="buffs" data-id="${r.id}" ${buffOpen.has(r.id) ? 'open' : ''}><summary><strong>버프·디버프</strong>${groups.map((g) => `<span>${g.title} ${count(g)}</span>`).join('')}<em></em></summary>
+    ${groups.map((g) => `<div><h5>${g.title}${count(g)}</h5><p>${g.list.map(cell).join('')}</p></div>`).join('')}</details>`;
 }
+for (const type of ['click', 'pointerover', 'focusin']) document.addEventListener(type, (e) => {
+  const b = e.target.closest?.('.buffs [data-tip]');
+  if (b) b.closest('.buffs').querySelector('em').textContent = b.dataset.tip;
+});
 
 function drawNext() {
   const r = S.raids.filter((x) => endAt(x) > Date.now()).sort((a, b) => startAt(a) - startAt(b))[0];
