@@ -122,7 +122,8 @@ main{padding-top:64px;scroll-margin-top:0}
 .buffs summary::-webkit-details-marker{display:none}
 .buffs summary::after{content:'펼치기';margin-left:auto;color:var(--soft)}
 .buffs[open] summary::after{content:'접기'}
-.buffs[open] summary span{display:none}
+.buffs em{display:none;flex:1;overflow:hidden;text-overflow:ellipsis;font-style:normal}
+.buffs[open] summary{flex-wrap:nowrap}.buffs[open] summary span{display:none}.buffs[open] em{display:block}
 .buffs summary:hover::after{color:var(--gold)}
 .buffs strong{font-size:13px;color:var(--soft)}
 .buffs b{color:var(--hi)}
@@ -130,11 +131,10 @@ main{padding-top:64px;scroll-margin-top:0}
 .buffs h5{flex:none;width:44px;margin:0;font-size:12px;font-weight:500;line-height:1.25}
 .buffs h5 b{display:block}
 .buffs p{display:flex;flex-wrap:wrap;gap:5px;margin:0}
-.buffs button{display:flex;align-items:center;gap:4px;padding:0;border:0;border-radius:4px;background:none;font-size:11px;color:var(--muted)}
-.buffs img{display:block;width:26px;height:26px;border-radius:4px;box-shadow:0 0 0 1px rgba(255,255,255,.2)}
-.buffs button:hover img,.buffs button:focus img{box-shadow:0 0 0 2px var(--soft)}
-.buffs .off img{filter:grayscale(1);opacity:.35}
-.buffs .tip{padding:4px 0 10px;line-height:1.4}
+.buffs button{--s:26px;width:var(--s);height:var(--s);padding:0;border:0;border-radius:4px;background:url(assets/buffs.webp) calc(var(--i)*var(--s)*-1) 0/auto 100%;box-shadow:0 0 0 1px rgba(255,255,255,.2)}
+.buffs button:hover,.buffs button:focus{box-shadow:0 0 0 2px var(--soft)}
+.buffs .off{filter:grayscale(1) brightness(1.15);opacity:.45}
+.buffs div:last-child{padding-bottom:12px}
 .need{display:grid;gap:6px;margin-top:10px}
 .need div{display:flex;align-items:center;gap:8px}
 .need img{width:24px;height:24px;border-radius:50%}
@@ -197,8 +197,9 @@ footer{margin-top:72px;padding:24px 0 48px;border-top:1px solid var(--line);font
   .week span{padding:4px 0 8px;text-align:center}
   .ev{width:100%;height:7px;padding:0;background:var(--c)}.ev *{display:none!important}
   .panel{padding:20px 16px}
-  .buffs{padding:0 10px}.buffs summary{gap:0 7px}.buffs img{width:28px;height:28px}
+  .buffs{padding:0 10px}.buffs summary{gap:0 5px}.buffs strong{font-size:12px}.buffs button{--s:28px}
   dialog{padding:22px 16px}
   .opts button{font-size:14px;gap:5px;padding:4px}
 }
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}#toast{transition:none}}
+@media(max-width:380px){.buffs summary,.buffs strong{font-size:11px}}

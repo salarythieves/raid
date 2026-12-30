@@ -5,13 +5,12 @@
 import { CLASSES, headcount, lineup } from './rules.js';
 
 // by: 줄 수 있는 직업 번호, 특성이 필요하면 "직업:특성".
-// icon: assets/buffs의 그림 이름. wowhead와 같은 이름을 씁니다.
-// one: 한 사람이 동시에 하나만 쓸 수 있는 묶음. 사람이 모자라면 "힘의 축복 또는 지혜의 축복"처럼 한 칸에 묶어 보여 줍니다.
-// first: 묶음에서 늘 먼저 채우는 것. 성기사가 한 명이면 왕의 축복입니다.
+// icon: wowhead에서 쓰는 그림 이름. 그림은 assets/buffs.webp 한 장에 ICONS 순서대로 들어 있습니다.
+// one: 한 사람이 동시에 하나만 쓸 수 있는 묶음. 줄 사람이 한 명이면 목록에서 앞에 있는 것만, 둘 이상이면 모두 켭니다.
 // or: 같은 효과를 내는 다른 직업의 기술. 앞의 것을 줄 사람이 없을 때 대신 보여 줍니다.
 export const BUFFS = [
   { title: '공격대', list: [
-    { name: '왕의 축복', icon: 'spell_magic_magearmor', by: ['2'], one: '축복', first: true },
+    { name: '왕의 축복', icon: 'spell_magic_magearmor', by: ['2'], one: '축복' },
     { name: '힘의 축복', icon: 'spell_holy_fistofjustice', by: ['2'], one: '축복' },
     { name: '지혜의 축복', icon: 'spell_holy_sealofwisdom', by: ['2'], one: '축복' },
     { name: '신의 권능: 인내', icon: 'spell_holy_wordfortitude', by: ['5'] },
@@ -26,7 +25,7 @@ export const BUFFS = [
     { name: '무리의 우두머리', icon: 'spell_nature_unyeildingstamina', by: ['11:야성'] },
     { name: '달빛야수 오라', icon: 'spell_nature_moonglow', by: ['11:조화'] },
   ] },
-  { title: '파티', note: '같은 파티에만 적용', list: [
+  { title: '파티', list: [
     { name: '기원의 오라', icon: 'spell_holy_devotionaura', by: ['2'] },
     { name: '피의 서약', icon: 'spell_shadow_bloodboil', by: ['9'] },
     { name: '마나샘 토템', icon: 'spell_nature_manaregentotem', by: ['7'], one: '물 토템' },
@@ -46,6 +45,9 @@ export const BUFFS = [
   ] },
 ];
 
+// assets/buffs.webp에 56px 그림이 왼쪽부터 놓인 순서. 그림을 더하거나 빼면 파일도 이 순서로 다시 만듭니다.
+export const ICONS = BUFFS.flatMap((g) => g.list.flatMap((b) => [b.icon, ...(b.or ? [b.or.icon] : [])]));
+
 // 자리를 얻은 사람과 전체 인원에 드는 미확정 신청을 셉니다. 미확정이면 고른 특성이 모두 조건에 맞을 때만 셉니다.
 export function buffsOf(raid) {
   const people = [...Object.values(lineup(raid)).flatMap((l) => l.in), ...headcount(raid).open];
@@ -55,32 +57,13 @@ export function buffsOf(raid) {
   });
   const count = (by) => people.filter((s) => gives(s, by)).length;
   return BUFFS.map((g) => {
-    const cells = [];
-    const done = new Set();
-    for (const b of g.list) {
-      if (!b.one) {
-        const alt = !count(b.by) && b.or;
-        const use = alt && count(alt.by) ? alt : b;
-        cells.push({ on: count(use.by) > 0, items: [use], by: use === b && alt ? [...b.by, ...alt.by] : use.by });
-        continue;
-      }
-      if (done.has(b.one)) continue;
-      done.add(b.one);
-      const group = g.list.filter((x) => x.one === b.one);
-      let hands = people.filter((s) => group.some((x) => gives(s, x.by))).length;
-      const cell = (x, on) => cells.push({ on, items: [x], by: x.by });
-      const rest = group.filter((x) => {
-        if (!x.first) return true;
-        cell(x, hands > 0);
-        hands = Math.max(0, hands - 1);
-        return false;
-      });
-      const can = rest.filter((x) => hands && count(x.by));
-      // 줄 사람이 모자라면 한 칸에 묶습니다. 지금은 묶음마다 고를 것이 둘이라 한 명이 하나를 고르는 경우뿐입니다.
-      if (hands < can.length) cells.push({ on: true, items: can, by: can[0].by });
-      for (const x of rest) if (hands >= can.length || !can.includes(x)) cell(x, can.includes(x));
-    }
-    return { ...g, cells, total: g.list.length, filled: cells.filter((c) => c.on).length };
+    const list = g.list.map((b) => {
+      const group = b.one ? g.list.filter((x) => x.one === b.one && count(x.by)) : [b];
+      const on = count(b.by) > 0 && (group[0] === b || count(group.flatMap((x) => x.by)) > 1);
+      if (on || !b.or) return { ...b, on };
+      return count(b.or.by) ? { ...b.or, on: true } : { ...b, on, by: [...b.by, ...b.or.by] };
+    });
+    return { ...g, list, filled: list.filter((b) => b.on).length };
   });
 }
 
