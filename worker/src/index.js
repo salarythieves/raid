@@ -1,5 +1,5 @@
 import { DurableObject } from 'cloudflare:workers';
-import { cleanRaid, cleanSignup, endAt, fromArmory, RuleError, slugOf } from '../../site/rules.js';
+import { cleanRaid, cleanSignup, endAt, fromArmory, keepPick, pickSpec, RuleError, slugOf } from '../../site/rules.js';
 
 const KEEP_DAYS = 60; // 끝난 지 이만큼 지난 일정은 목록에 보내지 않습니다.
 const MAX_SIGNUPS = 80;
@@ -117,7 +117,7 @@ export class Board extends DurableObject {
   async route(req) {
     const url = new URL(req.url);
     const ip = req.headers.get('CF-Connecting-IP') || 'local';
-    const [, api, kind, id, sub, sid] = url.pathname.split('/');
+    const [, api, kind, id, sub, sid, action] = url.pathname.split('/');
     const body = async () => {
       const raw = await req.text();
       if (raw.length > 4000) throw new RuleError('내용이 너무 깁니다.', 413);
@@ -177,9 +177,27 @@ export class Board extends DurableObject {
           newId, id, s.slug, JSON.stringify(s), hash);
         return { id: newId, token };
       }
-      if (sid && (m === 'PUT' || m === 'DELETE')) {
+      const find = () => {
         const row = this.sql.exec('SELECT body, token_hash FROM signups WHERE id = ? AND raid_id = ?', sid, id).toArray()[0];
         if (!row) throw new RuleError('신청을 찾을 수 없습니다.', 404);
+        return row;
+      };
+      // 역할이 바뀌거나 새로 확정되면 그 역할의 맨 뒤로 갑니다. 이미 자리를 얻은 사람을 밀어내지 않습니다.
+      const save = (old, s) => {
+        if (old.role !== s.role)
+          this.sql.exec('UPDATE signups SET seq = (SELECT MAX(seq) + 1 FROM signups) WHERE id = ?', sid);
+        this.sql.exec('UPDATE signups SET slug = ?, body = ? WHERE id = ?', s.slug, JSON.stringify(s), sid);
+        return { id: sid };
+      };
+      if (sid && action === 'pick' && m === 'PUT') {
+        await this.requireAdmin(req, ip);
+        const input = await body();
+        if (endAt(this.raid(id)) < Date.now()) throw new RuleError('이미 끝난 일정입니다.');
+        const old = JSON.parse(find().body);
+        return save(old, pickSpec(old, input));
+      }
+      if (sid && !action && (m === 'PUT' || m === 'DELETE')) {
+        const row = find();
         const mine = (await sha256(req.headers.get('X-Edit-Token') || '')) === row.token_hash;
         if (!mine && !(await this.isAdmin(req, ip)))
           throw new RuleError('신청한 브라우저나 운영진만 바꿀 수 있습니다.', 403);
@@ -190,11 +208,9 @@ export class Board extends DurableObject {
         const s = cleanSignup(await body());
         if (endAt(this.raid(id)) < Date.now()) throw new RuleError('이미 끝난 일정입니다.');
         this.checkDuplicate(id, s.slug, sid);
-        // 역할을 바꾸면 새 역할의 맨 뒤로 갑니다. 그대로면 순서를 지킵니다.
-        if (JSON.parse(row.body).role !== s.role)
-          this.sql.exec('UPDATE signups SET seq = (SELECT MAX(seq) + 1 FROM signups) WHERE id = ?', sid);
-        this.sql.exec('UPDATE signups SET slug = ?, body = ? WHERE id = ?', s.slug, JSON.stringify(s), sid);
-        return { id: sid };
+        // 기다리는 사이 운영진이 확정했을 수 있어 다시 읽습니다.
+        const old = JSON.parse(find().body);
+        return save(old, keepPick(s, old));
       }
     }
     throw new RuleError('없는 주소입니다.', 404);

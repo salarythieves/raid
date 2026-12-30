@@ -38,6 +38,7 @@ h1,h2,h3,.num{font-family:'Manrope','Noto Sans KR',sans-serif}
 .next .r{display:flex;align-items:center;gap:36px;padding:26px 0 26px 28px}
 .next .what{flex:none}
 .next .what b{display:block;font-size:20px}
+.next .what .total{display:block}
 .next .roles{flex:1}
 .next.none .r{color:var(--muted)}
 
@@ -67,6 +68,8 @@ main{padding-top:64px;scroll-margin-top:0}
 .day.now>.num{align-self:flex-start;margin:-2px -4px;padding:1px 7px;border-radius:99px;background:var(--gold);color:#17130A;font-weight:700}
 .ev{display:block;padding:5px 7px;background:color-mix(in srgb,var(--c) 17%,transparent);font-size:12px;line-height:1.4;overflow:hidden}
 .ev b{display:block;color:var(--c);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.total{color:var(--muted);font-weight:700;white-space:nowrap}
+.total.full{color:#8FDCA0}
 .barrow{--c:var(--barrow)}.hyjal{--c:var(--hyjal)}
 
 .panel{border:1px solid var(--line);background:rgba(20,7,9,.74);padding:24px}
@@ -75,6 +78,8 @@ main{padding-top:64px;scroll-margin-top:0}
 .panel .empty .pill{margin-top:16px;color:var(--ink)}
 .raid+.raid{margin-top:32px;padding-top:28px;border-top:1px solid var(--line)}
 .raid h3{margin:8px 0 2px;font-size:26px;letter-spacing:-.02em;line-height:1.2;color:var(--c)}
+.raid .title{display:flex;justify-content:space-between;align-items:baseline;gap:12px}
+.raid .title .total{font-size:18px}
 .raid .when{font-size:18px;font-weight:700}
 .raid .when small,.raid h3 small{font-size:14px;font-weight:500;color:var(--muted);letter-spacing:0}
 .raid .memo{margin:10px 0 0;color:var(--soft);overflow-wrap:anywhere}
@@ -91,6 +96,9 @@ main{padding-top:64px;scroll-margin-top:0}
 .who button{min-height:44px;padding:0 8px;border:0;background:none;color:var(--muted);font-size:13px;white-space:nowrap}
 .who button:hover{color:var(--gold)}
 .who.wait img{opacity:.5}
+.who.unset img,.who.unset div{opacity:.6}
+.who .pick{color:var(--gold);font-weight:700}
+.hint{margin:10px 0 0;font-size:13px;color:var(--dim)}
 .open{padding:10px 0;color:var(--dim);font-size:14px}
 .want h4{margin:0 0 8px;font-size:14px;color:var(--soft)}
 .want>div{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:20px}

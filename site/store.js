@@ -1,5 +1,5 @@
 import config from './config.js';
-import { cleanRaid, cleanSignup, CLASSES, endAt, RuleError, slugOf, todayKst } from './rules.js';
+import { cleanRaid, cleanSignup, CLASSES, endAt, keepPick, pickSpec, RuleError, slugOf, todayKst } from './rules.js';
 
 export const local = {
   get(key, fallback) {
@@ -47,6 +47,7 @@ const server = {
     remember(made.id, made.token);
     return made;
   },
+  pickSignup: (raidId, id, pick) => server.call('PUT', `raids/${raidId}/signups/${id}/pick`, pick),
   deleteSignup: (raidId, id) =>
     server.call('DELETE', `raids/${raidId}/signups/${id}`, null, { 'X-Edit-Token': tokens[id] || '' }),
 };
@@ -67,11 +68,13 @@ function sampleRaids() {
     id: 'sample' + n, raid, date: day(n), start, end, slots, wanted, note,
     signups: list.map((i) => ({ id: `s${n}-${i}`, note: '', slug: slugOf(sampleNames[i]), ...sampleChars[i] })),
   });
-  return [
+  const raids = [
     make('barrow', 2, '21:00', '23:30', { tank: 2, dps: 5, heal: 3 }, [0, 1, 2, 3, 4, 5, 8, 11, 7], ['5:수양', '7:복원', '11:회복'], '20:50까지 입구에 모입니다.'),
     make('hyjal', 5, '20:30', '00:30', { tank: 2, dps: 13, heal: 5 }, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14], ['2:신성', '4:암살', '7:복원', '8:비전']),
     make('barrow', 9, '21:00', '23:30', { tank: 1, dps: 6, heal: 3 }, [0, 11, 2, 6], ['5:신성', '9:파괴']),
   ];
+  raids[0].signups.push({ id: 's2-6', note: '', slug: slugOf(sampleNames[6]), ...sampleChars[6], spec: null, role: null, specs: ['고양', '복원'] });
+  return raids;
 }
 
 let demoRaids = null;
@@ -103,16 +106,27 @@ const demo = {
   },
   async saveSignup(raidId, input, id) {
     const raid = demo.find(raidId);
-    const s = cleanSignup(input);
+    let s = cleanSignup(input);
     if (endAt(raid) < Date.now()) throw new RuleError('이미 끝난 일정입니다.');
     if (raid.signups.some((x) => x.slug === s.slug && x.id !== id)) throw new RuleError('이미 이 일정에 신청한 캐릭터입니다.');
     const i = raid.signups.findIndex((x) => x.id === id);
+    if (i >= 0) s = keepPick(s, raid.signups[i]);
     if (i >= 0 && raid.signups[i].role === s.role) raid.signups[i] = { id, ...s };
     else {
       if (i >= 0) raid.signups.splice(i, 1);
       else remember((id = crypto.randomUUID()), 'demo');
       raid.signups.push({ id, ...s });
     }
+    demo.save();
+    return { id };
+  },
+  async pickSignup(raidId, id, pick) {
+    const raid = demo.find(raidId);
+    const old = raid.signups.find((x) => x.id === id);
+    if (!old) throw new RuleError('신청을 찾을 수 없습니다.');
+    const s = pickSpec(old, pick);
+    if (s.role === old.role) Object.assign(old, s);
+    else raid.signups = [...raid.signups.filter((x) => x !== old), s];
     demo.save();
     return { id };
   },
