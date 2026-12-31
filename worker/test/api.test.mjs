@@ -185,6 +185,7 @@ test('일정 확정', async () => {
   const wed = await make({ date: '2099-01-07' });
   const nextThu = await make({ date: '2099-01-08' });
   const hyjal = await make({ raid: 'hyjal', date: '2099-01-03', slots: { tank: 2, dps: 13, heal: 5 } });
+  const other = await make({ date: '2099-01-04', leader: 'cute cat' });
   await call('POST', `/api/raids/${thu}/signups`, tank('가 나'));
   await call('POST', `/api/raids/${sat}/signups`, tank('가 나'));
   const confirm = (id, body, h = admin) => call('PUT', `/api/raids/${id}/confirm`, body, h);
@@ -193,24 +194,33 @@ test('일정 확정', async () => {
   // 화면에서 본 목록과 다르면 아무것도 지우지 않는다
   assert.equal((await confirm(sat, { confirmed: true, removes: [thu] }))[0], 409);
   assert.equal((await confirm(sat, { confirmed: true, removes: [thu, wed, nextThu] }))[0], 409);
-  assert.equal((await mine()).length, 5);
+  assert.equal((await confirm(sat, { confirmed: true, removes: [thu, wed, other] }))[0], 409);
+  assert.equal((await mine()).length, 6);
   assert.deepEqual(await confirm(sat, { confirmed: true, removes: [wed, thu] }), [200, { id: sat, removed: 2 }]);
-  // 다음 주 일정과 다른 레이드, 확정한 일정의 신청은 남는다
+  // 다른 공대장의 일정, 다음 주 일정, 다른 레이드, 확정한 일정의 신청은 남는다
   assert.deepEqual((await mine()).map((r) => [r.id, !!r.confirmed, r.signups.length]).sort(),
-    [[sat, true, 1], [nextThu, false, 0], [hyjal, false, 0]].sort());
+    [[sat, true, 1], [nextThu, false, 0], [hyjal, false, 0], [other, false, 0]].sort());
 
-  // 확정된 주에는 같은 레이드를 더 넣을 수 없다
-  assert.equal((await call('POST', '/api/raids', { ...raid, note, date: '2099-01-05' }, admin))[0], 409);
+  // 공대장마다 하나씩 확정할 수 있고, 서로 지우지 않는다
+  assert.deepEqual(await confirm(other, { confirmed: true, removes: [] }), [200, { id: other, removed: 0 }]);
+  assert.equal((await mine()).filter((r) => r.confirmed).length, 2);
+
+  // 확정한 주에는 그 공대장의 같은 레이드를 더 넣을 수 없다
+  assert.equal((await call('POST', '/api/raids', { ...raid, note, date: '2099-01-05', leader: '새벽  방패 ' }, admin))[0], 409);
   assert.equal((await call('POST', '/api/raids', { ...raid, note, date: '2098-12-29', repeat: 2 }, admin))[0], 409);
   assert.equal((await call('PUT', `/api/raids/${nextThu}`, { ...raid, note, date: '2099-01-07' }, admin))[0], 409);
-  assert.equal((await mine()).length, 3);
-  // 확정된 일정은 같은 주 안에서만 옮기고, 고쳐도 확정이 남는다
+  assert.equal((await mine()).length, 4);
+  await make({ date: '2099-01-05', leader: '다른 공대장' });
+  assert.equal((await mine()).length, 5);
+  // 확정된 일정은 같은 주 안에서만 옮기고 공대장도 바꿀 수 없다. 다른 것은 고쳐도 확정이 남는다
+  assert.equal((await call('PUT', `/api/raids/${sat}`, { ...raid, note, leader: 'cute cat' }, admin))[0], 409);
   assert.equal((await call('PUT', `/api/raids/${sat}`, { ...raid, note, date: '2099-01-08' }, admin))[0], 409);
   assert.equal((await call('PUT', `/api/raids/${sat}`, { ...raid, note, date: '2099-01-04' }, admin))[0], 200);
   const after = (await mine()).find((r) => r.id === sat);
   assert.deepEqual([after.date, after.confirmed], ['2099-01-04', true]);
   // 확정을 취소하면 다시 넣을 수 있다
   assert.equal((await confirm(sat, { confirmed: false }))[0], 200);
+  assert.equal((await confirm(other, { confirmed: false }))[0], 200);
   assert.equal((await mine()).some((r) => 'confirmed' in r), false);
   await make({ date: '2099-01-05' });
   for (const r of await mine()) assert.equal((await call('DELETE', `/api/raids/${r.id}`, null, admin))[0], 200);

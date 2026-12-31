@@ -174,7 +174,7 @@ export class Board extends DurableObject {
       }
     }
 
-    // 일정 확정과 확정 취소. 확정하면 같은 주, 같은 레이드의 다른 일정을 한 번에 지웁니다.
+    // 일정 확정과 확정 취소. 확정하면 같은 공대장이 같은 주에 만든 같은 레이드의 다른 일정을 한 번에 지웁니다.
     if (sub === 'confirm' && !sid && m === 'PUT') {
       await this.requireAdmin(req, ip);
       const input = await body();

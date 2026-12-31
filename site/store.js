@@ -72,7 +72,7 @@ function sampleRaids() {
   });
   const raids = [
     make('barrow', 1, '21:00', '23:30', 0, { tank: 2, dps: 5, heal: 3 }, [0, 1, 2, 3, 4, 5, 8, 11, 7], ['5:수양', '7:복원', '11:회복'], '20:50까지 입구에 모입니다.'),
-    make('hyjal', 2, '20:30', '00:30', 11, { tank: 2, dps: 13, heal: 5 }, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14], ['2:신성', '4:암살', '7:복원', '8:비전']),
+    make('hyjal', 2, '20:30', '00:30', 0, { tank: 2, dps: 13, heal: 5 }, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14], ['2:신성', '4:암살', '7:복원', '8:비전']),
     make('barrow', 3, '15:00', '17:30', 11, { tank: 1, dps: 6, heal: 3 }, [0, 11, 2, 6], ['5:신성', '9:파괴']),
     make('barrow', 5, '22:00', '00:30', 0, { tank: 2, dps: 5, heal: 3 }, [0, 4], []),
   ];
@@ -82,8 +82,8 @@ function sampleRaids() {
 
 let demoRaids = null;
 const demo = {
-  load() { return (demoRaids ??= local.get('demo3', null) || sampleRaids()); },
-  save() { local.set('demo3', demoRaids); },
+  load() { return (demoRaids ??= local.get('demo4', null) || sampleRaids()); },
+  save() { local.set('demo4', demoRaids); },
   find(id) {
     const r = demo.load().find((x) => x.id === id);
     if (!r) throw new RuleError('일정을 찾을 수 없습니다.');

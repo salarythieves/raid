@@ -1,6 +1,6 @@
 import config from './config.js';
 import { ICONS, buffsOf, giverText } from './buffs.js';
-import { MAX_REPEAT, RAIDS, ROLES, CLASSES, endAt, startAt, headcount, lineup, wantedOf, parseTime, sameWeek, slugOf, todayKst, weekly, weekText } from './rules.js';
+import { MAX_REPEAT, RAIDS, ROLES, CLASSES, endAt, startAt, headcount, lineup, wantedOf, parseTime, siblings, slugOf, todayKst, weekly, weekText } from './rules.js';
 import { store, session, local, isDemo, isMine, guildMembers } from './store.js';
 
 const $ = (id) => document.getElementById(id);
@@ -549,17 +549,18 @@ function signDialog(raidId, sid, want, char, intro) {
 }
 
 // ---------- 일정 확정 ----------
-const goneHtml = (list) => `<ul class="gone">${list.map((r) => `<li><b class="num">${dayText(r.date)} ${span(r)}</b><small>${r.leader ? `공대장 ${esc(r.leader)} · ` : ''}신청 ${r.signups.length}명</small></li>`).join('')}</ul>`;
+const goneHtml = (list) => `<ul class="gone">${list.map((r) => `<li><b class="num">${dayText(r.date)} ${span(r)}</b><small>신청 ${r.signups.length}명</small></li>`).join('')}</ul>`;
 
-// 레이드마다 목요일부터 다음 주 수요일까지 한 번만 가므로, 하나를 확정하면 그 주의 같은 레이드 일정은 제거됩니다.
+// 하나를 확정하면 같은 공대장이 그 주(목~수)에 만든 같은 레이드의 다른 일정은 제거됩니다.
 function confirmDialog(id, warning = '') {
   const r = S.raids.find((x) => x.id === id);
   if (!r) return toast('일정을 찾을 수 없습니다.');
-  const rest = sameWeek(S.raids, r).sort((a, b) => startAt(a) - startAt(b));
+  if (!r.leader) return toast('공대장이 비어 있습니다. 일정 수정에서 먼저 넣어 주세요.');
+  const rest = siblings(S.raids, r).sort((a, b) => startAt(a) - startAt(b));
   const name = `${RAIDS[r.raid].name} ${RAIDS[r.raid].size}인`;
   const form = openDialog(`<h2 id="dlgt">일정 확정</h2><p class="sub">${name}, ${weekText(r.date)}</p>
-    <p class="keep"><b class="num">${dayText(r.date)} ${span(r)}</b>${r.leader ? `<small>공대장 ${esc(r.leader)}</small>` : ''}</p>
-    ${rest.length ? `<h3 class="warn">확정하면 아래 일정 ${rest.length}개는 제거됩니다</h3>${goneHtml(rest)}<p class="hint">신청 명단도 함께 지워지고 되돌릴 수 없습니다.</p>` : '<p class="hint">이 주에 제거될 다른 일정은 없습니다.</p>'}${ending(rest.length ? '확정하고 나머지 제거' : '확정')}`, async () => {
+    <p class="keep"><b class="num">${dayText(r.date)} ${span(r)}</b><small>공대장 ${esc(r.leader)}</small></p>
+    ${rest.length ? `<h3 class="warn">확정하면 ${esc(r.leader)} 공대장의 다른 일정 ${rest.length}개는 제거됩니다</h3>${goneHtml(rest)}<p class="hint">신청 명단도 함께 지워지고 되돌릴 수 없습니다.</p>` : '<p class="hint">제거될 다른 일정은 없습니다.</p>'}${ending(rest.length ? '확정하고 나머지 제거' : '확정')}`, async () => {
     try { await store.confirmRaid(id, { confirmed: true, removes: rest.map((x) => x.id) }); } catch (e) {
       if (e.status !== 409) throw e;
       await load();

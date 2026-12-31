@@ -58,21 +58,22 @@ export const startAt = (r) => Date.parse(`${r.date}T${r.start}:00+09:00`);
 export const endAt = (r) => Date.parse(`${r.date}T${r.end}:00+09:00`) + (r.end <= r.start ? 864e5 : 0);
 export const todayKst = (now = Date.now()) => new Date(now + 9 * 36e5).toISOString().slice(0, 10);
 
-// 레이드마다 목요일부터 다음 주 수요일까지 한 번만 갈 수 있습니다. 그 주의 목요일 날짜를 돌려줍니다.
+// 공대장은 레이드마다 목요일부터 다음 주 수요일까지 일정 하나를 확정합니다. 그 주의 목요일 날짜를 돌려줍니다.
 const addDays = (date, n) => new Date(Date.parse(date + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);
 export const weekOf = (date) => addDays(date, -((new Date(date + 'T00:00:00Z').getUTCDay() + 3) % 7));
 export const weekText = (date) => [weekOf(date), addDays(weekOf(date), 6)]
   .map((d, i) => `${Number(d.slice(5, 7))}월 ${Number(d.slice(8))}일 (${'목수'[i]})`).join(' ~ ');
-export const sameWeek = (raids, raid) =>
-  raids.filter((r) => r.id !== raid.id && r.raid === raid.raid && weekOf(r.date) === weekOf(raid.date));
+// 같은 공대장이 같은 주에 만든 같은 레이드의 다른 일정
+export const siblings = (raids, raid) => raids.filter((r) =>
+  r.id !== raid.id && r.raid === raid.raid && slugOf(r.leader) === slugOf(raid.leader) && weekOf(r.date) === weekOf(raid.date));
 
-// 만들거나 고친 일정을 넣어도 되는지 봅니다. 확정된 주에는 같은 레이드를 더 넣을 수 없고, 확정된 일정은 그 주를 벗어나지 못합니다.
+// 만들거나 고친 일정을 넣어도 되는지 봅니다. 공대장이 확정한 주에는 그 공대장의 같은 레이드를 더 넣을 수 없습니다.
 export function placeRaid(raids, raid, old) {
   if (old?.confirmed) {
-    if (!sameWeek([old], { ...raid, id: null }).length) throw new RuleError('확정된 일정은 같은 주(목~수) 안에서만 옮길 수 있습니다. 확정을 먼저 취소하세요.', 409);
+    if (!siblings([old], { ...raid, id: null }).length) throw new RuleError('확정된 일정은 레이드, 공대장, 주(목~수)를 바꿀 수 없습니다. 확정을 먼저 취소하세요.', 409);
     return { ...raid, confirmed: true };
   }
-  if (sameWeek(raids, raid).some((r) => r.confirmed)) throw new RuleError(`${weekText(raid.date)}의 ${RAIDS[raid.raid].name}은 이미 일정이 확정되었습니다.`, 409);
+  if (siblings(raids, raid).some((r) => r.confirmed)) throw new RuleError(`${raid.leader} 공대장은 ${weekText(raid.date)}에 이미 확정한 ${RAIDS[raid.raid].name} 일정이 있습니다.`, 409);
   return raid;
 }
 
@@ -80,7 +81,8 @@ export function placeRaid(raids, raid, old) {
 export function confirmRaid(raids, raid, input) {
   if (!input?.confirmed) return [];
   if (endAt(raid) < Date.now()) throw new RuleError('이미 끝난 일정입니다.');
-  const gone = sameWeek(raids, raid).map((r) => r.id);
+  if (!raid.leader) throw new RuleError('공대장이 비어 있습니다. 일정 수정에서 먼저 넣어 주세요.');
+  const gone = siblings(raids, raid).map((r) => r.id);
   const seen = Array.isArray(input.removes) ? input.removes : [];
   if (String([...gone].sort()) !== String([...seen].sort())) throw new RuleError('그 사이 일정이 바뀌었습니다. 제거될 일정을 다시 확인하세요.', 409);
   return gone;
