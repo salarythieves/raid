@@ -1,8 +1,8 @@
 // 화면과 서버가 함께 쓰는 규칙입니다. 레이드나 역할 기준을 바꿀 때는 이 파일만 고치면 됩니다.
 
 export const RAIDS = {
-  barrow: { name: '지하 심굴', size: 10, slots: { tank: 2, dps: 5, heal: 3 } },
-  hyjal: { name: '하이잘 정상', size: 20, slots: { tank: 2, dps: 13, heal: 5 } },
+  barrow: { name: '지하 심굴', size: 10, slots: { tank: 2, dps: 6, heal: 2 } },
+  hyjal: { name: '하이잘 정상', size: 20, slots: { tank: 2, dps: 14, heal: 4 } },
 };
 
 export const ROLES = { tank: '탱커', dps: '딜러', heal: '힐러' };
