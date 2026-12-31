@@ -7,8 +7,6 @@ export const RAIDS = {
 
 export const ROLES = { tank: '탱커', dps: '딜러', heal: '힐러' };
 
-// 신청할 때 고르는 참석 응답. 불참은 자리를 차지하지 않고 전체 인원에도 들어가지 않습니다.
-export const STATUS = { late: '지각', early: '조퇴', absent: '불참' };
 export const MAX_REPEAT = 12;
 
 // 블리자드 API의 직업 번호와 특성 이름. 값은 그 특성을 골랐을 때 기본으로 잡히는 역할입니다.
@@ -60,6 +58,36 @@ export const startAt = (r) => Date.parse(`${r.date}T${r.start}:00+09:00`);
 export const endAt = (r) => Date.parse(`${r.date}T${r.end}:00+09:00`) + (r.end <= r.start ? 864e5 : 0);
 export const todayKst = (now = Date.now()) => new Date(now + 9 * 36e5).toISOString().slice(0, 10);
 
+// 공대장은 레이드마다 목요일부터 다음 주 수요일까지 일정 하나를 확정합니다. 그 주의 목요일 날짜를 돌려줍니다.
+const addDays = (date, n) => new Date(Date.parse(date + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);
+export const weekOf = (date) => addDays(date, -((new Date(date + 'T00:00:00Z').getUTCDay() + 3) % 7));
+export const weekText = (date) => [weekOf(date), addDays(weekOf(date), 6)]
+  .map((d, i) => `${Number(d.slice(5, 7))}월 ${Number(d.slice(8))}일 (${'목수'[i]})`).join(' ~ ');
+// 같은 공대장이 같은 주에 만든 같은 레이드의 다른 일정
+export const siblings = (raids, raid) => raids.filter((r) =>
+  r.id !== raid.id && r.raid === raid.raid && slugOf(r.leader) === slugOf(raid.leader) && weekOf(r.date) === weekOf(raid.date));
+
+// 만들거나 고친 일정을 넣어도 되는지 봅니다. 공대장이 확정한 주에는 그 공대장의 같은 레이드를 더 넣을 수 없습니다.
+export function placeRaid(raids, raid, old) {
+  if (old?.confirmed) {
+    if (!siblings([old], { ...raid, id: null }).length) throw new RuleError('확정된 일정은 레이드, 공대장, 주(목~수)를 바꿀 수 없습니다. 확정을 먼저 취소하세요.', 409);
+    return { ...raid, confirmed: true };
+  }
+  if (siblings(raids, raid).some((r) => r.confirmed)) throw new RuleError(`${raid.leader} 공대장은 ${weekText(raid.date)}에 이미 확정한 ${RAIDS[raid.raid].name} 일정이 있습니다.`, 409);
+  return raid;
+}
+
+// 일정을 확정할 때 함께 지울 일정의 id. 운영진이 화면에서 본 목록(removes)과 다르면 지우지 않고 다시 확인하게 합니다.
+export function confirmRaid(raids, raid, input) {
+  if (!input?.confirmed) return [];
+  if (endAt(raid) < Date.now()) throw new RuleError('이미 끝난 일정입니다.');
+  if (!raid.leader) throw new RuleError('공대장이 비어 있습니다. 일정 수정에서 먼저 넣어 주세요.');
+  const gone = siblings(raids, raid).map((r) => r.id);
+  const seen = Array.isArray(input.removes) ? input.removes : [];
+  if (String([...gone].sort()) !== String([...seen].sort())) throw new RuleError('그 사이 일정이 바뀌었습니다. 제거될 일정을 다시 확인하세요.', 409);
+  return gone;
+}
+
 export function cleanRaid(input) {
   const def = Object.hasOwn(RAIDS, input?.raid) ? RAIDS[input.raid] : null;
   if (!def) throw new RuleError('레이드를 선택하세요.');
@@ -68,6 +96,8 @@ export function cleanRaid(input) {
   const end = parseTime(input.end);
   if (!start || !end) throw new RuleError('시간은 21:30처럼 24시간 방식으로 입력하세요.');
   if (start === end) throw new RuleError('시작과 종료 시간이 같습니다.');
+  const leader = text(input.leader, 40);
+  if (!leader) throw new RuleError('공대장 캐릭터 이름을 입력하세요.');
   const slots = {};
   for (const role of Object.keys(ROLES)) {
     const n = Number(input.slots?.[role]);
@@ -79,14 +109,14 @@ export function cleanRaid(input) {
   // 같은 특성이 여러 번 들어 있으면 그 수만큼 구한다는 뜻입니다.
   const list = Array.isArray(input.wanted) ? input.wanted : [];
   const wanted = SPEC_KEYS.flatMap((k) => list.filter((x) => x === k).slice(0, 9));
-  return { raid: input.raid, date: input.date, start, end, slots, wanted, note: text(input.note, 200) };
+  return { raid: input.raid, date: input.date, start, end, leader, slots, wanted, note: text(input.note, 200) };
 }
 
 // 매주 반복. 첫 날짜부터 7일 간격으로 count개의 날짜를 만듭니다.
 export function weekly(date, count = 1) {
   const n = Number(count);
   if (!Number.isInteger(n) || n < 1 || n > MAX_REPEAT) throw new RuleError(`매주 반복은 ${MAX_REPEAT}주까지 됩니다.`);
-  return Array.from({ length: n }, (_, i) => new Date(Date.parse(date + 'T00:00:00Z') + i * 7 * 864e5).toISOString().slice(0, 10));
+  return Array.from({ length: n }, (_, i) => addDays(date, i * 7));
 }
 
 export function cleanSignup(input) {
@@ -108,7 +138,6 @@ export function cleanSignup(input) {
     spec: open ? null : specs[0],
     role: open ? null : input.role,
     ...(open && { specs }),
-    ...(Object.hasOwn(STATUS, input.status) && { status: input.status }),
     level: Number.isInteger(level) && level > 0 && level <= 60 ? level : null,
     note: text(input.note, 60),
   };
@@ -120,13 +149,12 @@ export function keepPick(s, old) {
   return same ? { ...s, spec: old.spec, role: old.role } : s;
 }
 
-// 역할이 바뀌거나 새로 확정되거나 불참에서 돌아오면 그 역할의 맨 뒤로 갑니다. 이미 자리를 얻은 사람을 밀어내지 않습니다.
-export const goesLast = (old, s) => old.role !== s.role || (old.status === 'absent' && s.status !== 'absent');
+// 역할이 바뀌거나 새로 확정되면 그 역할의 맨 뒤로 갑니다. 이미 자리를 얻은 사람을 밀어내지 않습니다.
+export const goesLast = (old, s) => old.role !== s.role;
 
 // 운영진이 신청자가 고른 특성 중 하나를 확정합니다. spec이 비어 있으면 확정을 풉니다.
 export function pickSpec(s, input) {
   if (!s.specs) throw new RuleError('특성을 여러 개 고른 신청만 확정할 수 있습니다.');
-  if (s.status === 'absent') throw new RuleError('불참으로 응답한 신청입니다.');
   if (!input?.spec) return { ...s, spec: null, role: null };
   if (!s.specs.includes(input.spec)) throw new RuleError('신청자가 고른 특성 중에서 선택하세요.');
   if (!Object.hasOwn(ROLES, input.role)) throw new RuleError('역할을 선택하세요.');
@@ -137,7 +165,7 @@ export function pickSpec(s, input) {
 export function lineup(raid) {
   const out = {};
   for (const role of Object.keys(ROLES)) {
-    const all = raid.signups.filter((s) => s.role === role && s.status !== 'absent');
+    const all = raid.signups.filter((s) => s.role === role);
     out[role] = { slots: raid.slots[role], in: all.slice(0, raid.slots[role]), wait: all.slice(raid.slots[role]) };
   }
   return out;
@@ -147,7 +175,7 @@ export function lineup(raid) {
 export function headcount(raid) {
   const { size } = RAIDS[raid.raid];
   const seated = Object.values(lineup(raid)).reduce((n, l) => n + l.in.length, 0);
-  const open = raid.signups.filter((s) => !s.role && s.status !== 'absent');
+  const open = raid.signups.filter((s) => !s.role);
   const room = Math.max(0, size - seated);
   const total = seated + Math.min(open.length, room);
   return { size, total, full: total >= size, open: open.slice(0, room), over: open.slice(room) };

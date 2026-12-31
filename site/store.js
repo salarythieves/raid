@@ -1,5 +1,5 @@
 import config from './config.js';
-import { cleanRaid, cleanSignup, CLASSES, endAt, goesLast, keepPick, pickSpec, RuleError, slugOf, todayKst, weekly } from './rules.js';
+import { cleanRaid, cleanSignup, CLASSES, confirmRaid, endAt, goesLast, keepPick, pickSpec, placeRaid, RuleError, slugOf, todayKst, weekly, weekOf } from './rules.js';
 
 export const local = {
   get(key, fallback) {
@@ -39,6 +39,7 @@ const server = {
   character: (name) => server.call('GET', 'character?name=' + encodeURIComponent(name)),
   login: () => server.call('POST', 'admin'),
   saveRaid: (raid, id) => server.call(id ? 'PUT' : 'POST', id ? 'raids/' + id : 'raids', raid),
+  confirmRaid: (id, input) => server.call('PUT', `raids/${id}/confirm`, input),
   deleteRaid: (id) => server.call('DELETE', 'raids/' + id),
   async saveSignup(raidId, s, id) {
     const path = `raids/${raidId}/signups`;
@@ -63,24 +64,26 @@ const sampleChars = sampleNames.map((name, i) => {
 });
 
 function sampleRaids() {
-  const day = (n) => todayKst(Date.now() + n * 864e5);
-  const make = (raid, n, start, end, slots, list, wanted, note = '') => ({
-    id: 'sample' + n, raid, date: day(n), start, end, slots, wanted, note,
+  // 모두 다음 주(목~수) 일정이라 확정하면 무엇이 지워지는지 볼 수 있습니다.
+  const thursday = Date.parse(weekOf(todayKst(Date.now() + 7 * 864e5)) + 'T00:00:00+09:00');
+  const make = (raid, n, start, end, leader, slots, list, wanted, note = '') => ({
+    id: 'sample' + n, raid, date: todayKst(thursday + n * 864e5), start, end, leader: sampleNames[leader], slots, wanted, note,
     signups: list.map((i) => ({ id: `s${n}-${i}`, note: '', slug: slugOf(sampleNames[i]), ...sampleChars[i] })),
   });
   const raids = [
-    make('barrow', 2, '21:00', '23:30', { tank: 2, dps: 5, heal: 3 }, [0, 1, 2, 3, 4, 5, 8, 11, 7], ['5:수양', '7:복원', '11:회복'], '20:50까지 입구에 모입니다.'),
-    make('hyjal', 5, '20:30', '00:30', { tank: 2, dps: 13, heal: 5 }, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14], ['2:신성', '4:암살', '7:복원', '8:비전']),
-    make('barrow', 9, '21:00', '23:30', { tank: 1, dps: 6, heal: 3 }, [0, 11, 2, 6], ['5:신성', '9:파괴']),
+    make('barrow', 1, '21:00', '23:30', 0, { tank: 2, dps: 5, heal: 3 }, [0, 1, 2, 3, 4, 5, 8, 11, 7], ['5:수양', '7:복원', '11:회복'], '20:50까지 입구에 모입니다.'),
+    make('hyjal', 2, '20:30', '00:30', 0, { tank: 2, dps: 13, heal: 5 }, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14], ['2:신성', '4:암살', '7:복원', '8:비전']),
+    make('barrow', 3, '15:00', '17:30', 11, { tank: 1, dps: 6, heal: 3 }, [0, 11, 2, 6], ['5:신성', '9:파괴']),
+    make('barrow', 5, '22:00', '00:30', 0, { tank: 2, dps: 5, heal: 3 }, [0, 4], []),
   ];
-  raids[0].signups.push({ id: 's2-6', note: '', slug: slugOf(sampleNames[6]), ...sampleChars[6], spec: null, role: null, specs: ['고양', '복원'] });
+  raids[0].signups.push({ id: 's1-6', note: '', slug: slugOf(sampleNames[6]), ...sampleChars[6], spec: null, role: null, specs: ['고양', '복원'] });
   return raids;
 }
 
 let demoRaids = null;
 const demo = {
-  load() { return (demoRaids ??= local.get('demo2', null) || sampleRaids()); },
-  save() { local.set('demo2', demoRaids); },
+  load() { return (demoRaids ??= local.get('demo4', null) || sampleRaids()); },
+  save() { local.set('demo4', demoRaids); },
   find(id) {
     const r = demo.load().find((x) => x.id === id);
     if (!r) throw new RuleError('일정을 찾을 수 없습니다.');
@@ -89,20 +92,29 @@ const demo = {
   async list() { return structuredClone(demo.load()); },
   async login() { return { ok: true }; },
   async character(name) {
-    const c = sampleChars.find((x) => slugOf(x.name) === slugOf(name));
-    if (!c) throw new RuleError('체험 모드에서는 예시 캐릭터만 조회됩니다. "새벽 방패"로 해 보거나 직접 고르세요.');
+    const c = (await guildMembers()).find((x) => slugOf(x.name) === slugOf(name));
+    if (!c) throw new RuleError('체험 모드에서는 예시 캐릭터만 조회됩니다. "새벽 방패"로 해 보세요.', 404);
     return { ...c, race: '', guild: '' };
   },
   async saveRaid(input, id) {
     const raid = cleanRaid(input);
-    if (id) Object.assign(demo.find(id), raid);
+    if (id) Object.assign(demo.find(id), placeRaid(demo.load(), raid, demo.find(id)));
     else {
       const made = weekly(raid.date, input.repeat).map((date) => ({ id: crypto.randomUUID(), ...raid, date, signups: [] }));
+      for (const r of made) placeRaid(demo.load(), r);
       demo.load().push(...made);
       id = made[0].id;
     }
     demo.save();
     return { id };
+  },
+  async confirmRaid(id, input) {
+    const raid = demo.find(id);
+    const gone = confirmRaid(demo.load(), raid, input);
+    demoRaids = demoRaids.filter((r) => !gone.includes(r.id));
+    raid.confirmed = !!input.confirmed;
+    demo.save();
+    return { id, removed: gone.length };
   },
   async deleteRaid(id) {
     demo.load().splice(demo.load().indexOf(demo.find(id)), 1);
@@ -146,15 +158,15 @@ export const store = isDemo ? demo : server;
 
 // 길드 현황판의 공개 목록에서 추천 후보를 읽습니다. 실패해도 조회와 직접 입력은 그대로 됩니다.
 export async function guildMembers() {
-  if (isDemo) return sampleChars;
-  if (!config.guildData) return [];
+  const sample = isDemo ? sampleChars : [];
+  if (!config.guildData) return sample;
   try {
     const { members } = await (await fetch(config.guildData)).json();
-    return members.filter((m) => Object.hasOwn(CLASSES, m.classId)).map((m) => ({
+    return [...sample, ...members.filter((m) => Object.hasOwn(CLASSES, m.classId)).map((m) => ({
       name: [m.name, m.surname].filter(Boolean).join(' '),
       classId: m.classId,
       level: m.level,
       spec: Object.hasOwn(CLASSES[m.classId].specs, m.talents?.name) ? m.talents.name : null,
-    }));
-  } catch { return []; }
+    }))];
+  } catch { return sample; }
 }

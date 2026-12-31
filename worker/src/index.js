@@ -1,5 +1,5 @@
 import { DurableObject } from 'cloudflare:workers';
-import { cleanRaid, cleanSignup, endAt, fromArmory, goesLast, keepPick, pickSpec, RuleError, slugOf, weekly } from '../../site/rules.js';
+import { cleanRaid, cleanSignup, confirmRaid, endAt, fromArmory, goesLast, keepPick, pickSpec, placeRaid, RuleError, slugOf, weekly } from '../../site/rules.js';
 
 const KEEP_DAYS = 60; // 끝난 지 이만큼 지난 일정은 목록에 보내지 않습니다.
 const MAX_SIGNUPS = 80;
@@ -64,6 +64,16 @@ export class Board extends DurableObject {
     const row = this.sql.exec('SELECT body FROM raids WHERE id = ?', id).toArray()[0];
     if (!row) throw new RuleError('일정을 찾을 수 없습니다. 삭제되었을 수 있습니다.', 404);
     return JSON.parse(row.body);
+  }
+
+  raids() {
+    return this.sql.exec('SELECT id, body FROM raids').toArray().map((r) => ({ id: r.id, ...JSON.parse(r.body) }));
+  }
+
+  // 일정과 그 신청을 함께 지웁니다. transactionSync 안에서 부릅니다.
+  remove(id) {
+    this.sql.exec('DELETE FROM signups WHERE raid_id = ?', id);
+    this.sql.exec('DELETE FROM raids WHERE id = ?', id);
   }
 
   checkDuplicate(raidId, slug, exceptId = '') {
@@ -143,6 +153,8 @@ export class Board extends DurableObject {
         const input = await body();
         const raid = cleanRaid(input);
         const made = weekly(raid.date, input.repeat).map((date) => ({ ...raid, date, id: crypto.randomUUID() }));
+        const all = this.raids();
+        for (const r of made) placeRaid(all, r);
         this.ctx.storage.transactionSync(() => {
           for (const { id: newId, ...r } of made)
             this.sql.exec('INSERT INTO raids (id, date, body) VALUES (?, ?, ?)', newId, r.date, JSON.stringify(r));
@@ -150,19 +162,29 @@ export class Board extends DurableObject {
         return { id: made[0].id, count: made.length };
       }
       if (m === 'PUT' && id) {
-        const raid = cleanRaid(await body());
-        this.raid(id);
+        const input = cleanRaid(await body());
+        const raid = placeRaid(this.raids(), input, this.raid(id));
         this.sql.exec('UPDATE raids SET date = ?, body = ? WHERE id = ?', raid.date, JSON.stringify(raid), id);
         return { id };
       }
       if (m === 'DELETE' && id) {
         this.raid(id);
-        this.ctx.storage.transactionSync(() => {
-          this.sql.exec('DELETE FROM signups WHERE raid_id = ?', id);
-          this.sql.exec('DELETE FROM raids WHERE id = ?', id);
-        });
+        this.ctx.storage.transactionSync(() => this.remove(id));
         return { ok: true };
       }
+    }
+
+    // 일정 확정과 확정 취소. 확정하면 같은 공대장이 같은 주에 만든 같은 레이드의 다른 일정을 한 번에 지웁니다.
+    if (sub === 'confirm' && !sid && m === 'PUT') {
+      await this.requireAdmin(req, ip);
+      const input = await body();
+      const { confirmed, ...raid } = this.raid(id);
+      const gone = confirmRaid(this.raids(), { ...raid, id }, input);
+      this.ctx.storage.transactionSync(() => {
+        for (const other of gone) this.remove(other);
+        this.sql.exec('UPDATE raids SET body = ? WHERE id = ?', JSON.stringify(input.confirmed ? { ...raid, confirmed: true } : raid), id);
+      });
+      return { id, removed: gone.length };
     }
 
     if (sub === 'signups') {
