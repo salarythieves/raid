@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { ICONS, buffsOf } from '../../site/buffs.js';
-import { cleanRaid, endAt, goesLast, headcount, lineup, parseTime, startAt, wantedOf, weekly } from '../../site/rules.js';
+import { cleanRaid, endAt, headcount, lineup, parseTime, startAt, wantedOf, weekly, weekOf, weekText } from '../../site/rules.js';
 
 const API = process.env.API || 'http://127.0.0.1:8787';
 const call = async (method, path, body, headers = {}) => {
@@ -11,7 +11,7 @@ const call = async (method, path, body, headers = {}) => {
   return [r.status, await r.json()];
 };
 const admin = { 'X-Admin-Password': 'test' };
-const raid = { raid: 'barrow', date: '2099-01-02', start: '2130', end: '00:30', slots: { tank: 1, dps: 6, heal: 3 }, wanted: ['1:방어', '5:신성', '99:없음'] };
+const raid = { raid: 'barrow', date: '2099-01-02', start: '2130', end: '00:30', leader: '새벽 방패', slots: { tank: 1, dps: 6, heal: 3 }, wanted: ['1:방어', '5:신성', '99:없음'] };
 const tank = (name) => ({ name, classId: 1, spec: '방어', role: 'tank' });
 
 test('시간 규칙', () => {
@@ -118,7 +118,6 @@ test('구하는 특성의 남은 인원', () => {
   const left = (...signups) => wantedOf({ ...r, signups }).map((w) => [w.key, w.left, w.filled]);
   assert.deepEqual(left(druid), [['1:방어', 1, false], ['11:회복', 1, false]]);
   assert.deepEqual(left(druid, druid, druid), [['1:방어', 1, false], ['11:회복', 0, true]]);
-  assert.deepEqual(left({ ...druid, status: 'absent' })[1], ['11:회복', 2, false]);
 });
 
 test('버프 현황', () => {
@@ -145,16 +144,15 @@ test('버프 현황', () => {
   assert.deepEqual(on(board(who(11, '회복', 'heal')), 2), ['요정의 불꽃', '위협의 포효']);
   assert.deepEqual(on(board(who(11, '회복', 'heal'), who(1, '방어', 'tank')), 2), ['방어구 가르기', '요정의 불꽃', '사기의 외침', '천둥벼락']);
 
-  // 미확정 신청은 고른 특성이 모두 조건에 맞아야 특성 버프로 센다. 불참은 세지 않는다
+  // 미확정 신청은 고른 특성이 모두 조건에 맞아야 특성 버프로 센다
   assert.deepEqual(on(board({ classId: 11, spec: null, role: null, specs: ['조화', '야성'] }), 0), ['야생의 징표']);
-  assert.deepEqual(on(board({ ...who(1, '방어', 'tank'), status: 'absent' }), 0), []);
   // 모든 기술의 그림이 한 장에 겹치지 않게 들어 있다
   assert.equal(ICONS.length, 29);
   assert.equal(new Set(ICONS).size, 29);
   assert.ok(existsSync(new URL('../../site/assets/buffs.webp', import.meta.url)));
 });
 
-test('매주 반복과 참석 응답', async () => {
+test('매주 반복과 공대장', async () => {
   assert.deepEqual(weekly('2098-12-25', 3), ['2098-12-25', '2099-01-01', '2099-01-08']);
   assert.equal((await call('POST', '/api/raids', { ...raid, repeat: 13 }, admin))[0], 400);
   const note = 'repeat ' + Math.random();
@@ -163,19 +161,57 @@ test('매주 반복과 참석 응답', async () => {
   const mine = async () => (await call('GET', '/api/raids'))[1].filter((r) => r.note === note);
   assert.deepEqual((await mine()).map((r) => [r.date, 'repeat' in r]), [['2099-01-02', false], ['2099-01-09', false], ['2099-01-16', false]]);
 
-  const base = `/api/raids/${first.id}/signups`;
-  const get = async () => (await mine()).find((r) => r.id === first.id);
-  const [, a] = await call('POST', base, { ...tank('가 나'), status: 'late' });
-  const [, b] = await call('POST', base, { ...tank('다 라'), status: '이상한 값' });
-  assert.deepEqual((await get()).signups.map((s) => s.status), ['late', undefined]);
-  const own = { 'X-Edit-Token': a.token };
-  await call('PUT', `${base}/${a.id}`, { ...tank('가 나'), status: 'absent' }, own);
-  let l = lineup(await get());
-  assert.deepEqual([l.tank.in.map((s) => s.name), l.tank.wait.length, headcount(await get()).total], [['다 라'], 0, 1]);
-  // 불참에서 돌아오면 맨 뒤로 간다
-  await call('PUT', `${base}/${a.id}`, tank('가 나'), own);
-  l = lineup(await get());
-  assert.deepEqual([l.tank.in[0].name, l.tank.wait[0].name], ['다 라', '가 나']);
-  assert.equal(goesLast({ role: 'dps', status: 'late' }, { role: 'dps' }), false);
+  assert.deepEqual([...new Set((await mine()).map((r) => r.leader))], ['새벽 방패']);
+  assert.equal((await call('POST', '/api/raids', { ...raid, leader: ' ' }, admin))[0], 400);
+  // 예전 화면이 보내던 참석 여부는 저장하지 않는다
+  await call('POST', `/api/raids/${first.id}/signups`, { ...tank('가 나'), status: 'late' });
+  assert.equal('status' in (await mine()).find((r) => r.id === first.id).signups[0], false);
+  for (const r of await mine()) assert.equal((await call('DELETE', `/api/raids/${r.id}`, null, admin))[0], 200);
+});
+
+test('한 주는 목요일부터 다음 주 수요일까지', () => {
+  assert.deepEqual(['2027-01-06', '2027-01-07', '2027-01-10', '2027-01-13', '2027-01-14'].map(weekOf),
+    ['2026-12-31', '2027-01-07', '2027-01-07', '2027-01-07', '2027-01-14']);
+  assert.equal(weekText('2027-01-05'), '12월 31일 (목) ~ 1월 6일 (수)');
+});
+
+test('일정 확정', async () => {
+  // 2099-01-01이 목요일이다
+  const note = 'confirm ' + Math.random();
+  const make = async (over) => (await call('POST', '/api/raids', { ...raid, note, ...over }, admin))[1].id;
+  const mine = async () => (await call('GET', '/api/raids'))[1].filter((r) => r.note === note);
+  const thu = await make({ date: '2099-01-01' });
+  const sat = await make({ date: '2099-01-03' });
+  const wed = await make({ date: '2099-01-07' });
+  const nextThu = await make({ date: '2099-01-08' });
+  const hyjal = await make({ raid: 'hyjal', date: '2099-01-03', slots: { tank: 2, dps: 13, heal: 5 } });
+  await call('POST', `/api/raids/${thu}/signups`, tank('가 나'));
+  await call('POST', `/api/raids/${sat}/signups`, tank('가 나'));
+  const confirm = (id, body, h = admin) => call('PUT', `/api/raids/${id}/confirm`, body, h);
+
+  assert.equal((await confirm(sat, { confirmed: true, removes: [thu, wed] }, {}))[0], 403);
+  // 화면에서 본 목록과 다르면 아무것도 지우지 않는다
+  assert.equal((await confirm(sat, { confirmed: true, removes: [thu] }))[0], 409);
+  assert.equal((await confirm(sat, { confirmed: true, removes: [thu, wed, nextThu] }))[0], 409);
+  assert.equal((await mine()).length, 5);
+  assert.deepEqual(await confirm(sat, { confirmed: true, removes: [wed, thu] }), [200, { id: sat, removed: 2 }]);
+  // 다음 주 일정과 다른 레이드, 확정한 일정의 신청은 남는다
+  assert.deepEqual((await mine()).map((r) => [r.id, !!r.confirmed, r.signups.length]).sort(),
+    [[sat, true, 1], [nextThu, false, 0], [hyjal, false, 0]].sort());
+
+  // 확정된 주에는 같은 레이드를 더 넣을 수 없다
+  assert.equal((await call('POST', '/api/raids', { ...raid, note, date: '2099-01-05' }, admin))[0], 409);
+  assert.equal((await call('POST', '/api/raids', { ...raid, note, date: '2098-12-29', repeat: 2 }, admin))[0], 409);
+  assert.equal((await call('PUT', `/api/raids/${nextThu}`, { ...raid, note, date: '2099-01-07' }, admin))[0], 409);
+  assert.equal((await mine()).length, 3);
+  // 확정된 일정은 같은 주 안에서만 옮기고, 고쳐도 확정이 남는다
+  assert.equal((await call('PUT', `/api/raids/${sat}`, { ...raid, note, date: '2099-01-08' }, admin))[0], 409);
+  assert.equal((await call('PUT', `/api/raids/${sat}`, { ...raid, note, date: '2099-01-04' }, admin))[0], 200);
+  const after = (await mine()).find((r) => r.id === sat);
+  assert.deepEqual([after.date, after.confirmed], ['2099-01-04', true]);
+  // 확정을 취소하면 다시 넣을 수 있다
+  assert.equal((await confirm(sat, { confirmed: false }))[0], 200);
+  assert.equal((await mine()).some((r) => 'confirmed' in r), false);
+  await make({ date: '2099-01-05' });
   for (const r of await mine()) assert.equal((await call('DELETE', `/api/raids/${r.id}`, null, admin))[0], 200);
 });
