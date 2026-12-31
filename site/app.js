@@ -287,18 +287,47 @@ function raidDialog(id, from) {
     <div class="row" style="margin-bottom:20px"><label class="f"><span>날짜</span><input id="fdate" type="date" value="${v.date}"></label>
       <label class="f"><span>시작 (24시간)</span><input id="fstart" class="num" inputmode="numeric" maxlength="5" placeholder="21:00" value="${v.start}"></label>
       <label class="f"><span>종료 (24시간)</span><input id="fend" class="num" inputmode="numeric" maxlength="5" placeholder="23:30" value="${v.end}"></label></div>
-    <div class="f"><label for="flead">공대장 캐릭터 이름</label><input id="flead" maxlength="40" autocomplete="off" placeholder="예: 새벽 방패" value="${esc(v.leader)}"><div class="sug" id="fsug"></div></div>
-    ${old ? '' : `<label class="f"><span>매주 반복</span><select id="frepeat">${Array.from({ length: MAX_REPEAT }, (_, i) => `<option value="${i + 1}">${i ? `매주 같은 요일, 모두 ${i + 1}번` : '반복 안 함'}</option>`).join('')}</select></label><p class="msg" id="funtil" style="margin:-12px 0 20px"></p>`}
+    <div class="f"><label for="flead">${old ? '공대장 캐릭터 이름' : '공대장 (내 캐릭터 이름)'}</label><input id="flead" maxlength="40" autocomplete="off" placeholder="예: 새벽 방패" value="${esc(v.leader)}"><div class="sug" id="fsug"></div><p class="msg bad" id="finfo" role="alert" hidden></p></div>${old ? '' : manualHtml}
+    ${old ? '' : `<label class="f"><span>매주 반복</span><select id="frepeat">${Array.from({ length: MAX_REPEAT }, (_, i) => `<option value="${i + 1}">${i ? `매주 같은 요일, 모두 ${i + 1}번` : '반복 안 함'}</option>`).join('')}</select></label><p class="msg under" id="funtil"></p>`}
     <fieldset><legend>역할별 인원</legend><div class="row">${Object.entries(ROLES).map(([k, n]) => `<label class="f"><span>${n}</span><input id="f${k}" class="num" type="number" min="0" max="20" inputmode="numeric" value="${v.slots[k]}"></label>`).join('')}</div><p class="msg" id="fsum"></p></fieldset>
     <fieldset><legend>구하는 특성 (선택)</legend><div class="specs" id="fwant">${Object.entries(CLASSES).map(([k, c]) => `<div style="--c:${c.color}"><span>${icon(k)}${c.name}</span>${Object.keys(c.specs).map((n) => `<button type="button" data-v="${k}:${n}" aria-label="${n} ${c.name}" aria-pressed="${wanted.has(`${k}:${n}`)}">${n}</button>`).join('')}</div>`).join('')}</div><div class="need" id="fneed"></div></fieldset>
     <label class="f"><span>안내 (선택)</span><input id="fnote" maxlength="200" placeholder="모이는 곳, 준비물 등" value="${esc(v.note)}"></label>${ending(old ? '저장' : '일정 만들기', old && '일정 삭제')}`, async () => {
-    const { id: saved } = await store.saveRaid({ raid: v.raid, date: q('fdate').value, start: q('fstart').value, end: q('fend').value, leader: q('flead').value, slots: counts(), wanted: [...wanted].flatMap(([k, n]) => Array(n).fill(k)), note: q('fnote').value, ...(!old && { repeat: Number(q('frepeat').value) }) }, old?.id);
+    if (!old) await findLead();
+    const { id: saved } = await store.saveRaid({ raid: v.raid, date: q('fdate').value, start: q('fstart').value, end: q('fend').value, leader: old ? q('flead').value : lead.name, slots: counts(), wanted: [...wanted].flatMap(([k, n]) => Array(n).fill(k)), note: q('fnote').value, ...(!old && { repeat: Number(q('frepeat').value) }) }, old?.id);
     const times = old ? 1 : Number(q('frepeat').value);
     dlg.close();
     await load();
     show(saved);
-    toast(old ? '일정을 저장했습니다.' : times > 1 ? `매주 일정 ${times}개를 만들었습니다.` : '일정을 만들었습니다.');
+    if (old) return toast('일정을 저장했습니다.');
+    // 만든 사람은 넣은 이름으로 로그인되고, 그 일정의 참가 신청으로 바로 이어집니다.
+    if (!isMe(lead.name)) setMe(asMe(lead));
+    const done = times > 1 ? `매주 일정 ${times}개를 만들었습니다.` : '일정을 만들었습니다.';
+    const made = S.raids.find((r) => r.id === saved);
+    if (!made || endAt(made) < Date.now()) return toast(done);
+    signDialog(saved, null, null, null, `${done} 이어서 ${times > 1 ? '첫 일정에 ' : ''}참가 신청을 하세요.`);
   });
+  // 공대장으로 넣은 이름을 전투정보실에서 찾습니다. 찾지 못하면 직업을 직접 고르게 합니다.
+  let lead = me;
+  const leadInfo = (text) => { q('finfo').hidden = !text; q('finfo').textContent = text; q('smanual').hidden = !text; };
+  async function findLead() {
+    const name = q('flead').value;
+    if (!slugOf(name)) throw new Error('공대장 캐릭터 이름을 입력하세요.');
+    if (lead && slugOf(lead.name) === slugOf(name)) return;
+    try { lead = await findChar(name); } catch (e) {
+      leadInfo(e.message);
+      q('flead').scrollIntoView({ block: 'center' });
+      throw new Error('공대장 캐릭터를 확인하세요.');
+    }
+  }
+  if (!old) {
+    form.querySelector('#flead').addEventListener('input', () => leadInfo(''));
+    form.querySelector('#scls').onclick = (e) => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      lead = byHand(q('flead').value, b);
+      q('finfo').hidden = true;
+    };
+  }
   const q = (x) => form.querySelector('#' + x);
   const counts = () => Object.fromEntries(Object.keys(ROLES).map((k) => [k, q('f' + k).value === '' ? NaN : Number(q('f' + k).value)]));
   const sum = () => {
@@ -345,7 +374,7 @@ function raidDialog(id, from) {
     const last = q('fdate').value && weekly(q('fdate').value, q('frepeat').value).at(-1);
     q('funtil').textContent = last && q('frepeat').value > 1 ? `${dayText(last)}까지 만듭니다. 만든 뒤에는 일정마다 따로 고치고 지웁니다.` : '';
   };
-  suggest(q('flead'), q('fsug'), (c) => { q('flead').value = c.name; q('fsug').innerHTML = ''; });
+  suggest(q('flead'), q('fsug'), (c) => { q('flead').value = c.name; q('fsug').innerHTML = ''; if (!old) leadInfo(''); });
   form.addEventListener('input', until);
   form.addEventListener('input', sum);
   for (const x of ['fstart', 'fend']) q(x).onblur = () => { q(x).value = parseTime(q(x).value) || q(x).value; };
@@ -397,7 +426,27 @@ function suggest(input, box, onPick) {
 const charHtml = (c, more = '') => `<div class="who">${icon(c.classId)}<div><b style="color:${CLASSES[c.classId].color}">${esc(c.name)}</b>
   <small>${[CLASSES[c.classId].name, c.level && `${c.level}레벨`, c.guild && `&lt;${esc(c.guild)}&gt;`].filter(Boolean).join(' · ')}</small></div>${more}</div>`;
 
-// 전투정보실에서 캐릭터를 찾습니다. 찾은 캐릭터는 내 캐릭터로 저장하고 then에 넘깁니다.
+// 전투정보실에서 캐릭터를 찾습니다. 응답이 없어도 길드원이면 길드 현황판의 정보를 씁니다.
+async function findChar(name) {
+  try {
+    const c = await store.character(name);
+    if (!Object.hasOwn(CLASSES, c.classId)) throw new Error('직업을 읽지 못했습니다.');
+    return c;
+  } catch (e) {
+    const known = guild.find((c) => slugOf(c.name) === slugOf(name));
+    if (known) return known;
+    throw e;
+  }
+}
+const manualHtml = `<fieldset id="smanual" hidden><legend>검색되지 않으면 직업을 직접 고르세요.</legend><div class="opts" id="scls">${Object.entries(CLASSES).map(([k, x]) => `<button type="button" data-v="${k}" style="--c:${x.color}">${icon(k)}${x.name}</button>`).join('')}</div></fieldset>`;
+const byHand = (name, btn) => {
+  for (const b of btn.parentNode.children) b.setAttribute('aria-pressed', b === btn);
+  return { name: name.replace(/\s+/g, ' ').trim(), classId: Number(btn.dataset.v) };
+};
+const asMe = ({ name, classId, level, spec }) =>
+  ({ name, classId, level: level ?? null, specs: spec ? [spec] : [], role: spec ? CLASSES[classId].specs[spec] : null });
+
+// 내 캐릭터 검색 창. 찾은 캐릭터는 내 캐릭터로 저장하고 then에 넘깁니다.
 // 운영진이 다른 사람의 신청을 고칠 때(other)는 내 캐릭터로 저장하지 않습니다.
 function charDialog(submit, then, other) {
   let c = null;
@@ -407,9 +456,8 @@ function charDialog(submit, then, other) {
       <div class="look"><input id="sname" maxlength="40" autocomplete="off" placeholder="예: 새벽 방패"><button class="pill" type="button" id="slook">검색</button></div>
       <div class="sug" id="ssug"></div><p class="msg" id="sinfo" role="status"></p></div>
     <div class="char" id="schar" hidden></div>
-    <fieldset id="smanual" hidden><legend>검색되지 않으면 직업을 직접 고르세요.</legend><div class="opts" id="scls">${Object.entries(CLASSES).map(([k, x]) => `<button type="button" data-v="${k}" style="--c:${x.color}">${icon(k)}${x.name}</button>`).join('')}</div></fieldset>${ending(submit)}`, () => {
-    const { name, classId, level, spec } = c;
-    const found = { name, classId, level: level ?? null, specs: spec ? [spec] : [], role: spec ? CLASSES[classId].specs[spec] : null };
+    ${manualHtml}${ending(submit)}`, () => {
+    const found = asMe(c);
     dlg.close();
     if (!other) setMe(found);
     then(found);
@@ -423,7 +471,7 @@ function charDialog(submit, then, other) {
     q('sinfo').textContent = text;
     form.querySelector('[type=submit]').disabled = !c;
   };
-  async function look(known = null) {
+  async function look() {
     const name = q('sname').value;
     if (!slugOf(name)) return paint(null, '캐릭터 이름을 입력하세요.', true);
     const n = ++asked;
@@ -431,30 +479,29 @@ function charDialog(submit, then, other) {
     q('smanual').hidden = true;
     paint(null, '전투정보실에서 찾는 중입니다.');
     try {
-      const got = await store.character(name);
+      const got = await findChar(name);
       if (n !== asked) return;
-      if (!Object.hasOwn(CLASSES, got.classId)) throw new Error('직업을 읽지 못했습니다.');
       q('sname').value = got.name;
       paint(got);
     } catch (e) {
       if (n !== asked) return;
-      paint(known, known ? '' : e.message, true);
-      q('smanual').hidden = !!known;
+      paint(null, e.message, true);
+      q('smanual').hidden = false;
     }
   }
-  q('slook').onclick = () => look();
+  q('slook').onclick = look;
   q('sname').onkeydown = (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); look(); } };
-  suggest(q('sname'), q('ssug'), (m) => { q('sname').value = m.name; look(m); });
+  suggest(q('sname'), q('ssug'), (m) => { q('sname').value = m.name; look(); });
   q('sname').addEventListener('input', () => { asked++; q('smanual').hidden = true; paint(null); });
   q('scls').onclick = (e) => {
     const b = e.target.closest('button');
-    if (b) paint({ name: q('sname').value.replace(/\s+/g, ' ').trim(), classId: Number(b.dataset.v) });
+    if (b) paint(byHand(q('sname').value, b));
   };
   paint(null);
 }
 
-// 신청 창. char가 있으면 그 캐릭터로 바꿔서 엽니다.
-function signDialog(raidId, sid, want, char) {
+// 신청 창. char가 있으면 그 캐릭터로 바꿔서 열고, intro는 제목 아래에 보여 줍니다.
+function signDialog(raidId, sid, want, char, intro) {
   const raid = S.raids.find((r) => r.id === raidId);
   const old = raid?.signups.find((s) => s.id === sid);
   if (!raid || (sid && !old)) return;
@@ -465,8 +512,8 @@ function signDialog(raidId, sid, want, char) {
   const v = { name: who.name, classId: who.classId, level: who.level, specs: who.specs || (who.spec ? [who.spec] : []), role: who.role };
   const [wantClass, wantSpec] = (want || '').split(':');
   if (Number(wantClass) === who.classId) Object.assign(v, { specs: [wantSpec], role: c.specs[wantSpec] });
-  const form = openDialog(`<h2 id="dlgt">${old ? '신청 변경' : '참가 신청'}</h2><p class="sub">${RAIDS[raid.raid].name}, ${dayText(raid.date)} ${span(raid)}</p>
-    <div class="char">${charHtml(who, '<button type="button" id="schange">캐릭터 변경</button>')}</div>${wantClass && Number(wantClass) !== who.classId ? `<p class="msg" style="margin:-12px 0 20px">${wantSpec} ${CLASSES[wantClass].name}로 신청하려면 캐릭터를 변경하세요.</p>` : ''}
+  const form = openDialog(`<h2 id="dlgt">${old ? '신청 변경' : '참가 신청'}</h2><p class="sub">${RAIDS[raid.raid].name}, ${dayText(raid.date)} ${span(raid)}</p>${intro ? `<p class="msg ok under">${intro}</p>` : ''}
+    <div class="char">${charHtml(who, '<button type="button" id="schange">캐릭터 변경</button>')}</div>${wantClass && Number(wantClass) !== who.classId ? `<p class="msg under">${wantSpec} ${CLASSES[wantClass].name}로 신청하려면 캐릭터를 변경하세요.</p>` : ''}
     <fieldset><legend>특성 (여러 개 고를 수 있습니다)</legend><div class="opts" id="sspec">${Object.keys(c.specs).map((n) => `<button type="button" data-v="${n}">${n}</button>`).join('')}</div><p class="msg" id="sopen"></p></fieldset>
     <fieldset id="sroles"><legend>맡을 역할</legend><div class="opts" id="srole">${Object.entries(ROLES).map(([k, n]) => `<button type="button" data-v="${k}">${n}</button>`).join('')}</div><p class="msg" id="sslot"></p></fieldset>
     <label class="f"><span>메모 (선택)</span><input id="snote" maxlength="60" placeholder="21:30 도착, 다른 역할 가능 등" value="${esc(old?.note)}"></label>${ending(old ? '저장' : '신청하기', old && '신청 취소')}`, async () => {
