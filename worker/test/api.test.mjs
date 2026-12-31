@@ -1,13 +1,16 @@
 // 로컬 서버(npm run dev)를 켠 뒤 API=http://127.0.0.1:8787 npm test 로 실행합니다. 운영진 암호는 "test" 기준입니다.
-import test from 'node:test';
+import test, { beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { ICONS, buffsOf } from '../../site/buffs.js';
-import { cleanRaid, endAt, headcount, lineup, parseTime, startAt, wantedOf, weekly, weekOf, weekText } from '../../site/rules.js';
+import { cleanRaid, endAt, headcount, lineup, markAway, parseTime, startAt, wantedOf, weekly, weekOf, weekText } from '../../site/rules.js';
 
 const API = process.env.API || 'http://127.0.0.1:8787';
+// 신청은 주소마다 1분에 30번까지라서 시험마다 다른 주소로 요청합니다.
+let client = 0;
+beforeEach(() => { client++; });
 const call = async (method, path, body, headers = {}) => {
-  const r = await fetch(API + path, { method, headers, body: body && JSON.stringify(body) });
+  const r = await fetch(API + path, { method, headers: { 'CF-Connecting-IP': `10.0.${process.pid % 250}.${client}`, ...headers }, body: body && JSON.stringify(body) });
   return [r.status, await r.json()];
 };
 const admin = { 'X-Admin-Password': 'test' };
@@ -196,13 +199,13 @@ test('일정 확정', async () => {
   assert.equal((await confirm(sat, { confirmed: true, removes: [thu, wed, nextThu] }))[0], 409);
   assert.equal((await confirm(sat, { confirmed: true, removes: [thu, wed, other] }))[0], 409);
   assert.equal((await mine()).length, 6);
-  assert.deepEqual(await confirm(sat, { confirmed: true, removes: [wed, thu] }), [200, { id: sat, removed: 2 }]);
+  assert.deepEqual(await confirm(sat, { confirmed: true, removes: [wed, thu] }), [200, { id: sat, removed: 2, away: 0 }]);
   // 다른 공대장의 일정, 다음 주 일정, 다른 레이드, 확정한 일정의 신청은 남는다
   assert.deepEqual((await mine()).map((r) => [r.id, !!r.confirmed, r.signups.length]).sort(),
     [[sat, true, 1], [nextThu, false, 0], [hyjal, false, 0], [other, false, 0]].sort());
 
   // 공대장마다 하나씩 확정할 수 있고, 서로 지우지 않는다
-  assert.deepEqual(await confirm(other, { confirmed: true, removes: [] }), [200, { id: other, removed: 0 }]);
+  assert.deepEqual(await confirm(other, { confirmed: true, removes: [] }), [200, { id: other, removed: 0, away: 0 }]);
   assert.equal((await mine()).filter((r) => r.confirmed).length, 2);
 
   // 확정한 주에는 그 공대장의 같은 레이드를 더 넣을 수 없다
@@ -223,5 +226,60 @@ test('일정 확정', async () => {
   assert.equal((await confirm(other, { confirmed: false }))[0], 200);
   assert.equal((await mine()).some((r) => 'confirmed' in r), false);
   await make({ date: '2099-01-05' });
+  for (const r of await mine()) assert.equal((await call('DELETE', `/api/raids/${r.id}`, null, admin))[0], 200);
+});
+
+test('캐릭터는 한 주에 레이드마다 확정 일정 하나', async () => {
+  const note = 'lock ' + Math.random();
+  const make = async (over) => (await call('POST', '/api/raids', { ...raid, note, ...over }, admin))[1].id;
+  const mine = async () => markAway((await call('GET', '/api/raids'))[1].filter((r) => r.note === note));
+  const get = async (id) => (await mine()).find((r) => r.id === id);
+  const join = async (id, who) => call('POST', `/api/raids/${id}/signups`, who);
+  const confirm = (id, body) => call('PUT', `/api/raids/${id}/confirm`, body, admin);
+  const names = (list) => list.map((s) => s.name);
+  const a = await make({ date: '2099-01-02', leader: '공대장 하나' });
+  const b = await make({ date: '2099-01-04', leader: '공대장 둘' });
+  const c = await make({ date: '2099-01-05', leader: '공대장 셋' });
+  const next = await make({ date: '2099-01-09', leader: '공대장 하나' });
+  const hyjal = await make({ raid: 'hyjal', date: '2099-01-03', slots: { tank: 2, dps: 13, heal: 5 } });
+
+  // 모집 중에는 여러 일정에 신청할 수 있다. 탱커 자리는 하나씩이다
+  const [, first] = await join(a, tank('가 나'));
+  await join(a, tank('다 라'));
+  const [, inB] = await join(b, tank('가 나'));
+  await join(b, tank('다 라'));
+  assert.deepEqual(await confirm(a, { confirmed: true }), [200, { id: a, removed: 0, away: 0 }]);
+
+  // 확정된 캐릭터는 다른 모집에서 자리를 차지하지 않고, 대기자는 그대로 남는다
+  assert.deepEqual(names(lineup(await get(b)).tank.in), ['다 라']);
+  assert.deepEqual((await get(b)).signups.map((s) => !!s.away), [true, false]);
+  // 같은 주의 같은 레이드에는 더 신청할 수 없고, 다음 주와 다른 레이드에는 된다
+  const [status, { error }] = await join(c, tank('가 나'));
+  assert.deepEqual([status, error], [409, '이미 확정된 10인 일정(1월 2일)이 있어 신청할 수 없습니다.']);
+  assert.equal((await join(next, tank('가 나')))[0], 200);
+  assert.equal((await join(hyjal, tank('가 나')))[0], 200);
+  assert.equal((await join(c, tank('다 라')))[0], 200);
+  // 남의 신청 이름을 바꿔 돌아가는 것도 막고, 이미 한 신청의 메모는 고칠 수 있다
+  const [, other] = await join(c, tank('마 바'));
+  assert.equal((await call('PUT', `/api/raids/${c}/signups/${other.id}`, tank('가 나'), { 'X-Edit-Token': other.token }))[0], 409);
+  assert.equal((await call('PUT', `/api/raids/${b}/signups/${inB.id}`, { ...tank('가 나'), note: '늦음' }, { 'X-Edit-Token': inB.token }))[0], 200);
+
+  // 확정을 취소하면 원래 순서로 돌아온다
+  await confirm(a, { confirmed: false });
+  assert.deepEqual(names(lineup(await get(b)).tank.in), ['가 나']);
+  await confirm(a, { confirmed: true });
+
+  // 다른 공대장이 확정하면 이미 확정된 캐릭터는 빠지고, 새로 자리를 얻은 대기자는 앞 일정의 대기에서 빠진다
+  assert.deepEqual(await confirm(b, { confirmed: true }), [200, { id: b, removed: 0, away: 1 }]);
+  assert.deepEqual([names((await get(a)).signups), names((await get(b)).signups)], [['가 나'], ['다 라']]);
+
+  // 두 확정 일정에서 기다리다가 한 곳에 자리가 나면 다른 대기는 지워진다
+  await join(a, tank('사 아'));
+  await join(b, tank('사 아'));
+  assert.deepEqual([names(lineup(await get(a)).tank.wait), names(lineup(await get(b)).tank.wait)], [['사 아'], ['사 아']]);
+  await call('DELETE', `/api/raids/${a}/signups/${first.id}`, null, { 'X-Edit-Token': first.token });
+  assert.deepEqual([names(lineup(await get(a)).tank.in), names((await get(b)).signups)], [['사 아'], ['다 라']]);
+  // 확정 일정에서 빠진 캐릭터는 다시 신청할 수 있다
+  assert.equal((await join(c, tank('가 나')))[0], 200);
   for (const r of await mine()) assert.equal((await call('DELETE', `/api/raids/${r.id}`, null, admin))[0], 200);
 });

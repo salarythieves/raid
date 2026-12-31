@@ -1,5 +1,5 @@
 import { DurableObject } from 'cloudflare:workers';
-import { cleanRaid, cleanSignup, confirmRaid, endAt, fromArmory, goesLast, keepPick, pickSpec, placeRaid, RuleError, slugOf, weekly } from '../../site/rules.js';
+import { checkLock, cleanRaid, cleanSignup, confirmRaid, endAt, fromArmory, goesLast, keepPick, lockedBy, pickSpec, placeRaid, RuleError, slugOf, staleWaits, weekly } from '../../site/rules.js';
 
 const KEEP_DAYS = 60; // 끝난 지 이만큼 지난 일정은 목록에 보내지 않습니다.
 const MAX_SIGNUPS = 80;
@@ -74,6 +74,16 @@ export class Board extends DurableObject {
   remove(id) {
     this.sql.exec('DELETE FROM signups WHERE raid_id = ?', id);
     this.sql.exec('DELETE FROM raids WHERE id = ?', id);
+  }
+
+  // 이 캐릭터가 같은 주, 같은 레이드의 다른 일정에 확정되어 있으면 신청을 막습니다.
+  checkLock(id, slug) {
+    checkLock(this.list(), { id, ...this.raid(id) }, slug);
+  }
+
+  // 무엇이 바뀌면 대기자가 자리를 얻을 수 있으므로, 바꾼 뒤마다 다른 확정 일정의 대기에서 뺍니다.
+  settle() {
+    for (const s of staleWaits(this.list())) this.sql.exec('DELETE FROM signups WHERE id = ?', s.id);
   }
 
   checkDuplicate(raidId, slug, exceptId = '') {
@@ -179,12 +189,16 @@ export class Board extends DurableObject {
       await this.requireAdmin(req, ip);
       const input = await body();
       const { confirmed, ...raid } = this.raid(id);
-      const gone = confirmRaid(this.raids(), { ...raid, id }, input);
+      const all = this.list();
+      const gone = confirmRaid(all, { ...raid, id }, input);
+      // 다른 일정에 이미 확정된 캐릭터는 이 일정에서 빠집니다.
+      const away = input.confirmed ? all.find((r) => r.id === id).signups.filter((s) => lockedBy(all, { ...raid, id }, s.slug)) : [];
       this.ctx.storage.transactionSync(() => {
         for (const other of gone) this.remove(other);
+        for (const s of away) this.sql.exec('DELETE FROM signups WHERE id = ?', s.id);
         this.sql.exec('UPDATE raids SET body = ? WHERE id = ?', JSON.stringify(input.confirmed ? { ...raid, confirmed: true } : raid), id);
       });
-      return { id, removed: gone.length };
+      return { id, removed: gone.length, away: away.length };
     }
 
     if (sub === 'signups') {
@@ -196,6 +210,7 @@ export class Board extends DurableObject {
         // 여기부터는 기다림(await)이 없어서 다른 신청이 끼어들지 못합니다.
         if (endAt(this.raid(id)) < Date.now()) throw new RuleError('이미 끝난 일정입니다.');
         this.checkDuplicate(id, s.slug);
+        this.checkLock(id, s.slug);
         const { n } = this.sql.exec('SELECT COUNT(*) AS n FROM signups WHERE raid_id = ?', id).one();
         if (n >= MAX_SIGNUPS) throw new RuleError('신청이 가득 찼습니다.', 409);
         const newId = crypto.randomUUID();
@@ -235,6 +250,7 @@ export class Board extends DurableObject {
         this.checkDuplicate(id, s.slug, sid);
         // 기다리는 사이 운영진이 확정했을 수 있어 다시 읽습니다.
         const old = JSON.parse(find().body);
+        if (old.slug !== s.slug) this.checkLock(id, s.slug);
         return save(old, keepPick(s, old));
       }
     }
@@ -243,7 +259,9 @@ export class Board extends DurableObject {
 
   async fetch(req) {
     try {
-      return Response.json(await this.route(req));
+      const out = await this.route(req);
+      if (req.method !== 'GET') this.settle();
+      return Response.json(out);
     } catch (e) {
       if (!(e instanceof RuleError)) console.error(e);
       return Response.json(

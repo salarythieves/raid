@@ -1,6 +1,6 @@
 import config from './config.js';
 import { ICONS, buffsOf, giverText } from './buffs.js';
-import { MAX_REPEAT, RAIDS, ROLES, CLASSES, endAt, startAt, headcount, lineup, wantedOf, parseTime, siblings, slugOf, todayKst, weekly, weekText } from './rules.js';
+import { MAX_REPEAT, RAIDS, ROLES, CLASSES, endAt, startAt, headcount, lineup, lockedBy, markAway, wantedOf, parseTime, siblings, slugOf, todayKst, weekly, weekOf, weekText } from './rules.js';
 import { store, session, local, isDemo, isMine, guildMembers } from './store.js';
 
 const $ = (id) => document.getElementById(id);
@@ -71,10 +71,21 @@ for (const type of ['click', 'pointerover', 'focusin']) document.addEventListene
 // 내 캐릭터가 이 일정에 이미 신청했으면 그 신청을 바꾸는 버튼이 됩니다.
 function joinHtml(r, cls = '') {
   const live = endAt(r) > Date.now();
-  const done = r.signups.some((s) => isMe(s.name));
-  return `<button class="pill gold ${cls}" type="button" data-act="join" data-id="${r.id}" ${live ? '' : 'disabled'}>${!live ? '끝난 일정' : done ? '내 신청 변경' : '신청하기'}</button>`;
+  const done = r.signups.some((s) => isMe(s.name) && !s.away);
+  return `<button class="pill ${done ? '' : 'gold'} ${cls}" type="button" data-act="join" data-id="${r.id}" ${live ? '' : 'disabled'}>${!live ? '끝난 일정' : done ? '내 신청 변경' : '신청하기'}</button>`;
 }
 const fixedTag = (r) => (r.confirmed ? '<span class="tag">확정</span>' : '');
+
+// 대기 순서. 자리를 얻었으면 0입니다.
+const waitOf = (r, s) => (s.role ? lineup(r)[s.role].wait : headcount(r).over).findIndex((x) => x.id === s.id) + 1;
+
+// 내 캐릭터의 상태. 확정된 일정에 자리를 얻으면 확정됨, 모집 중인 일정에 신청했으면 신청중.
+function mineHtml(r) {
+  const s = r.signups.find((x) => isMe(x.name));
+  if (!s || s.away) return '';
+  const n = waitOf(r, s);
+  return (r.confirmed && n ? '' : `<span class="tag ok">${r.confirmed ? '확정됨' : '신청중'}</span>`) + (n ? `<span class="tag">대기 ${n}번</span>` : '');
+}
 
 function drawMe() {
   $('my').innerHTML = me
@@ -82,14 +93,22 @@ function drawMe() {
     : '<button class="pill" type="button" data-act="me">내 캐릭터 검색</button>';
 }
 
+// 이번 주(목~수) 일정 전체를 확정된 레이드와 모집중인 레이드로 나눠 보여 줍니다.
 function drawNext() {
-  const r = S.raids.filter((x) => endAt(x) > Date.now()).sort((a, b) => startAt(a) - startAt(b))[0];
-  $('next').className = 'next ' + (r ? r.raid : 'none');
-  $('next').innerHTML = r
-    ? `<div class="l"><span>${startAt(r) <= Date.now() ? '진행 중' : '다음 레이드'}</span><b>${dayText(r.date)}</b></div>
-       <div class="r"><div class="what"><b style="color:var(--c)">${RAIDS[r.raid].name}${fixedTag(r)}</b><span class="num">${span(r)}</span>${r.leader ? `<span>공대장 ${esc(r.leader)}</span>` : ''}${totalHtml(r, '전체 ')}</div>${rolesHtml(r)}
-       <div class="do">${joinHtml(r)}<button class="pill" type="button" data-act="show" data-id="${r.id}">자세히 보기</button></div></div>`
-    : `<div class="l"><span>다음 레이드</span><b>${S.loaded ? '없음' : '확인 중'}</b></div><div class="r">${esc(S.error) || (S.loaded ? '예정된 일정이 없습니다.' : '일정을 불러오는 중입니다.')}</div>`;
+  const now = Date.now();
+  const list = S.raids.filter((r) => weekOf(r.date) === weekOf(todayKst()) || (startAt(r) <= now && endAt(r) > now))
+    .sort((a, b) => (endAt(a) <= now) - (endAt(b) <= now) || startAt(a) - startAt(b)); // 끝난 일정은 뒤에
+  const row = (r) => {
+    const l = lineup(r);
+    return `<div class="line ${r.raid} ${endAt(r) > now ? '' : 'past'}"><button class="info" type="button" data-act="show" data-id="${r.id}">
+      <span class="when"><b>${dayText(r.date)}</b> <span class="num">${span(r)}</span>${mineHtml(r)}</span>
+      <span class="what"><b>${RAIDS[r.raid].name} ${RAIDS[r.raid].size}인</b>${r.leader ? ` <span>공대장 ${esc(r.leader)}</span>` : ''}</span>
+      <span class="count">${totalHtml(r, '전체 ')} <span class="num">${Object.entries(ROLES).map(([k, name]) => `${name} ${l[k].in.length}/${l[k].slots}`).join(' ')}</span></span></button>${joinHtml(r)}</div>`;
+  };
+  const part = (title, raids) => `<section class="next"><h2>${title}</h2><div>${raids.map(row).join('')
+    || `<p>${esc(S.error) || (S.loaded ? `이번 주에 ${title}가 없습니다.` : '일정을 불러오는 중입니다.')}</p>`}</div></section>`;
+  $('next').innerHTML = `<p class="wk">이번 주 레이드 <span>${weekText(todayKst())}</span></p>`
+    + part('확정된 레이드', list.filter((r) => r.confirmed)) + part('모집중인 레이드', list.filter((r) => !r.confirmed));
 }
 
 function drawCalendar() {
@@ -114,8 +133,8 @@ function drawCalendar() {
 function whoHtml(r, s, wait, live) {
   const c = CLASSES[s.classId];
   const own = me && isMine(s.id);
-  const pick = S.admin && s.specs;
-  return `<div class="who ${wait ? 'wait' : ''} ${s.role ? '' : 'unset'}">${icon(s.classId)}<div><b style="color:${c.color}">${esc(s.name)}</b>
+  const pick = S.admin && s.specs && !s.away;
+  return `<div class="who ${wait ? 'wait' : ''} ${s.role && !s.away ? '' : 'unset'}">${icon(s.classId)}<div><b style="color:${c.color}">${esc(s.name)}</b>
     <small>${esc(s.spec || s.specs.join('/'))} ${c.name}${s.level ? ` · ${s.level}레벨` : ''}${s.note ? ` · ${esc(s.note)}` : ''}</small></div>
     ${wait ? `<em>대기 ${wait}</em>` : ''}${live && pick ? `<button type="button" class="${s.role ? '' : 'pick'}" data-act="pick" data-id="${r.id}" data-sid="${s.id}">${s.role ? '확정 변경' : '특성 확정'}</button>` : ''}${live && (own || (S.admin && !pick)) ? `<button type="button" data-act="edit" data-id="${r.id}" data-sid="${s.id}">${own ? '내 신청 변경' : '변경'}</button>` : ''}</div>`;
 }
@@ -125,6 +144,7 @@ function raidHtml(r) {
   const hours = (endAt(r) - startAt(r)) / 36e5;
   const l = lineup(r);
   const { open, over } = headcount(r);
+  const away = r.signups.filter((s) => s.away);
   return `<article class="raid ${r.raid}"><div class="title"><h3>${RAIDS[r.raid].name} <small>${RAIDS[r.raid].size}인</small>${fixedTag(r)}</h3>${totalHtml(r, '전체 ')}</div>
     <div class="when num">${span(r)} <small>${Math.floor(hours) ? Math.floor(hours) + '시간' : ''} ${hours % 1 ? Math.round((hours % 1) * 60) + '분' : ''}</small></div>
     ${r.leader ? `<p class="memo">공대장 <b>${esc(r.leader)}</b></p>` : ''}${r.note ? `<p class="memo">${esc(r.note)}</p>` : ''}${rolesHtml(r)}${wantedHtml(r)}${buffsHtml(r)}
@@ -138,6 +158,7 @@ function raidHtml(r) {
     ${open.length + over.length ? `<section class="role"><h4>특성 미확정<span class="num">${open.length + over.length}명</span></h4>
       ${open.map((s) => whoHtml(r, s, 0, live)).join('')}${over.map((s, i) => whoHtml(r, s, i + 1, live)).join('')}
       <p class="hint">운영진이 특성을 하나 확정하면 역할 자리를 얻습니다.</p></section>` : ''}
+    ${away.length ? `<section class="role"><h4>다른 일정에 확정<span class="num">${away.length}명</span></h4>${away.map((s) => whoHtml(r, s, 0, live)).join('')}</section>` : ''}
     <div class="tools"><button class="pill" type="button" data-act="share" data-id="${r.id}">일정 공유하기</button><button class="pill" type="button" data-act="link" data-id="${r.id}">링크 복사</button>${S.admin ? `<button class="pill" type="button" data-act="raid" data-id="${r.id}">일정 수정</button><button class="pill" type="button" data-act="copy" data-id="${r.id}">일정 복사</button>` : ''}</div></article>`;
 }
 
@@ -177,7 +198,7 @@ function draw() {
 
 async function load() {
   try {
-    S.raids = (await store.list()).filter((r) => Object.hasOwn(RAIDS, r.raid));
+    S.raids = markAway((await store.list()).filter((r) => Object.hasOwn(RAIDS, r.raid)));
     S.error = '';
     S.loaded = true;
   } catch (e) {
@@ -278,7 +299,7 @@ function raidDialog(id, from) {
   if (!S.admin) return loginDialog(() => raidDialog(id, from));
   const old = S.raids.find((r) => r.id === id);
   const source = S.raids.find((r) => r.id === from);
-  const v = source ? { ...structuredClone(source), date: weekly(source.date, MAX_REPEAT).slice(1).find((d) => d >= todayKst()) || todayKst() } : old ? structuredClone(old) : { raid: 'barrow', date: S.day < todayKst() ? todayKst() : S.day, start: '21:00', end: '23:30', slots: { ...RAIDS.barrow.slots }, wanted: [], note: '' };
+  const v = source ? { ...structuredClone(source), date: weekly(source.date, MAX_REPEAT).slice(1).find((d) => d >= todayKst()) || todayKst() } : old ? structuredClone(old) : { raid: 'barrow', date: S.day < todayKst() ? todayKst() : S.day, start: '21:00', end: '00:00', slots: { ...RAIDS.barrow.slots }, wanted: [], note: '' };
   if (!old) v.leader = me?.name || v.leader;
   const wanted = new Map();
   for (const k of v.wanted || []) wanted.set(k, (wanted.get(k) || 0) + 1);
@@ -286,7 +307,7 @@ function raidDialog(id, from) {
     <fieldset><legend>레이드</legend><div class="opts two" id="fraid">${Object.entries(RAIDS).map(([k, r]) => `<button type="button" data-v="${k}">${r.name} ${r.size}인</button>`).join('')}</div></fieldset>
     <div class="row" style="margin-bottom:20px"><label class="f"><span>날짜</span><input id="fdate" type="date" value="${v.date}"></label>
       <label class="f"><span>시작 (24시간)</span><input id="fstart" class="num" inputmode="numeric" maxlength="5" placeholder="21:00" value="${v.start}"></label>
-      <label class="f"><span>종료 (24시간)</span><input id="fend" class="num" inputmode="numeric" maxlength="5" placeholder="23:30" value="${v.end}"></label></div>
+      <label class="f"><span>종료 (24시간)</span><input id="fend" class="num" inputmode="numeric" maxlength="5" placeholder="00:00" value="${v.end}"></label></div>
     <div class="f"><label for="flead">${old ? '공대장 캐릭터 이름' : '공대장 (내 캐릭터 이름)'}</label><input id="flead" maxlength="40" autocomplete="off" placeholder="예: 새벽 방패" value="${esc(v.leader)}"><div class="sug" id="fsug"></div><p class="msg bad" id="finfo" role="alert" hidden></p></div>${old ? '' : manualHtml}
     ${old ? '' : `<label class="f"><span>매주 반복</span><select id="frepeat">${Array.from({ length: MAX_REPEAT }, (_, i) => `<option value="${i + 1}">${i ? `매주 같은 요일, 모두 ${i + 1}번` : '반복 안 함'}</option>`).join('')}</select></label><p class="msg under" id="funtil"></p>`}
     <fieldset><legend>역할별 인원</legend><div class="row">${Object.entries(ROLES).map(([k, n]) => `<label class="f"><span>${n}</span><input id="f${k}" class="num" type="number" min="0" max="20" inputmode="numeric" value="${v.slots[k]}"></label>`).join('')}</div><p class="msg" id="fsum"></p></fieldset>
@@ -507,6 +528,8 @@ function signDialog(raidId, sid, want, char, intro) {
   if (!raid || (sid && !old)) return;
   const who = char || old || me;
   if (!who) return charDialog('이 캐릭터로 신청하기', (c) => signDialog(raidId, sid, want, c));
+  const lock = (!old || char) && lockedBy(S.raids, raid, slugOf(who.name));
+  if (lock) return lockDialog(lock, who, intro);
   const other = old && !isMine(sid);
   const c = CLASSES[who.classId];
   const v = { name: who.name, classId: who.classId, level: who.level, specs: who.specs || (who.spec ? [who.spec] : []), role: who.role };
@@ -548,6 +571,14 @@ function signDialog(raidId, sid, want, char, intro) {
   paint();
 }
 
+// 같은 주, 같은 레이드에 이미 확정된 캐릭터에게 그 일정을 알려 줍니다.
+function lockDialog(r, who, intro) {
+  const size = RAIDS[r.raid].size;
+  openDialog(`<h2 id="dlgt">이미 확정된 ${size}인 일정이 있습니다</h2>${intro ? `<p class="msg ok">${intro.split('. ')[0]}.</p>` : ''}
+    <p class="sub">${esc(who.name)} 캐릭터는 같은 주에 아래 ${size}인 일정이 확정되어 있어, 다른 ${size}인 일정에 신청할 수 없습니다.</p>
+    <p class="keep"><b class="num">${dayText(r.date)} ${span(r)}</b><small>${RAIDS[r.raid].name} ${size}인 · 공대장 ${esc(r.leader)}</small></p>${ending('확정된 일정 보기')}`, () => { dlg.close(); show(r.id); });
+}
+
 // ---------- 일정 확정 ----------
 const goneHtml = (list) => `<ul class="gone">${list.map((r) => `<li><b class="num">${dayText(r.date)} ${span(r)}</b><small>신청 ${r.signups.length}명</small></li>`).join('')}</ul>`;
 
@@ -558,9 +589,11 @@ function confirmDialog(id, warning = '') {
   if (!r.leader) return toast('공대장이 비어 있습니다. 일정 수정에서 먼저 넣어 주세요.');
   const rest = siblings(S.raids, r).sort((a, b) => startAt(a) - startAt(b));
   const name = `${RAIDS[r.raid].name} ${RAIDS[r.raid].size}인`;
+  const away = r.signups.filter((s) => s.away);
   const form = openDialog(`<h2 id="dlgt">일정 확정</h2><p class="sub">${name}, ${weekText(r.date)}</p>
     <p class="keep"><b class="num">${dayText(r.date)} ${span(r)}</b><small>공대장 ${esc(r.leader)}</small></p>
-    ${rest.length ? `<h3 class="warn">확정하면 ${esc(r.leader)} 공대장의 다른 일정 ${rest.length}개는 제거됩니다</h3>${goneHtml(rest)}<p class="hint">신청 명단도 함께 지워지고 되돌릴 수 없습니다.</p>` : '<p class="hint">제거될 다른 일정은 없습니다.</p>'}${ending(rest.length ? '확정하고 나머지 제거' : '확정')}`, async () => {
+    ${rest.length ? `<h3 class="warn">확정하면 ${esc(r.leader)} 공대장의 다른 일정 ${rest.length}개는 제거됩니다</h3>${goneHtml(rest)}<p class="hint">신청 명단도 함께 지워지고 되돌릴 수 없습니다.</p>` : '<p class="hint">제거될 다른 일정은 없습니다.</p>'}
+    ${away.length ? `<h3>다른 일정에 이미 확정되어 빠지는 신청자 ${away.length}명</h3><p class="hint">${away.map((s) => esc(s.name)).join(', ')}</p>` : ''}${ending(rest.length ? '확정하고 나머지 제거' : '확정')}`, async () => {
     try { await store.confirmRaid(id, { confirmed: true, removes: rest.map((x) => x.id) }); } catch (e) {
       if (e.status !== 409) throw e;
       await load();
@@ -596,9 +629,9 @@ const acts = {
     document.querySelector(`.day[data-id="${d.id}"]`)?.focus({ preventScroll: true });
     if (matchMedia('(max-width:1100px)').matches && shown().some((r) => r.date === d.id)) $('panel').scrollIntoView();
   },
-  // 내 캐릭터가 이미 신청한 일정이면 그 신청을 엽니다.
+  // 내 캐릭터가 이미 신청한 일정이면 그 신청을 엽니다. 다른 일정에 확정되었으면 신청 창 대신 그 일정을 알려 줍니다.
   join(d) {
-    const s = S.raids.find((r) => r.id === d.id)?.signups.find((x) => isMe(x.name));
+    const s = S.raids.find((r) => r.id === d.id)?.signups.find((x) => isMe(x.name) && !x.away);
     if (s && !isMine(s.id) && !S.admin) return toast('이미 신청한 캐릭터입니다. 신청한 기기나 운영진만 바꿀 수 있습니다.');
     signDialog(d.id, s?.id, d.want);
   },

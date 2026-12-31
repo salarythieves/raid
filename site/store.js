@@ -1,5 +1,5 @@
 import config from './config.js';
-import { cleanRaid, cleanSignup, CLASSES, confirmRaid, endAt, goesLast, keepPick, pickSpec, placeRaid, RuleError, slugOf, todayKst, weekly, weekOf } from './rules.js';
+import { checkLock, cleanRaid, cleanSignup, CLASSES, confirmRaid, endAt, goesLast, keepPick, lockedBy, pickSpec, placeRaid, RuleError, slugOf, staleWaits, todayKst, weekly, weekOf } from './rules.js';
 
 export const local = {
   get(key, fallback) {
@@ -64,16 +64,17 @@ const sampleChars = sampleNames.map((name, i) => {
 });
 
 function sampleRaids() {
-  // 모두 다음 주(목~수) 일정이라 확정하면 무엇이 지워지는지 볼 수 있습니다.
-  const thursday = Date.parse(weekOf(todayKst(Date.now() + 7 * 864e5)) + 'T00:00:00+09:00');
+  // 모두 이번 주(목~수) 일정입니다. 지난 날짜가 되면 오늘로 옮깁니다.
+  const thursday = Date.parse(weekOf(todayKst()) + 'T00:00:00+09:00');
+  const day = (n) => [todayKst(thursday + n * 864e5), todayKst()].sort()[1];
   const make = (raid, n, start, end, leader, slots, list, wanted, note = '') => ({
-    id: 'sample' + n, raid, date: todayKst(thursday + n * 864e5), start, end, leader: sampleNames[leader], slots, wanted, note,
+    id: 'sample' + n, raid, date: day(n), start, end, leader: sampleNames[leader], slots, wanted, note,
     signups: list.map((i) => ({ id: `s${n}-${i}`, note: '', slug: slugOf(sampleNames[i]), ...sampleChars[i] })),
   });
   const raids = [
     make('barrow', 1, '21:00', '23:30', 0, { tank: 2, dps: 5, heal: 3 }, [0, 1, 2, 3, 4, 5, 8, 11, 7], ['5:수양', '7:복원', '11:회복'], '20:50까지 입구에 모입니다.'),
     make('hyjal', 2, '20:30', '00:30', 0, { tank: 2, dps: 13, heal: 5 }, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14], ['2:신성', '4:암살', '7:복원', '8:비전']),
-    make('barrow', 3, '15:00', '17:30', 11, { tank: 1, dps: 6, heal: 3 }, [0, 11, 2, 6], ['5:신성', '9:파괴']),
+    { ...make('barrow', 3, '22:00', '00:30', 11, { tank: 1, dps: 6, heal: 3 }, [11, 1, 12, 13, 14], ['5:신성', '9:파괴']), confirmed: true },
     make('barrow', 5, '22:00', '00:30', 0, { tank: 2, dps: 5, heal: 3 }, [0, 4], []),
   ];
   raids[0].signups.push({ id: 's1-6', note: '', slug: slugOf(sampleNames[6]), ...sampleChars[6], spec: null, role: null, specs: ['고양', '복원'] });
@@ -82,8 +83,11 @@ function sampleRaids() {
 
 let demoRaids = null;
 const demo = {
-  load() { return (demoRaids ??= local.get('demo4', null) || sampleRaids()); },
-  save() { local.set('demo4', demoRaids); },
+  load() { return (demoRaids ??= local.get('demo5', null) || sampleRaids()); },
+  save() {
+    for (const s of staleWaits(demoRaids)) for (const r of demoRaids) r.signups = r.signups.filter((x) => x !== s);
+    local.set('demo5', demoRaids);
+  },
   find(id) {
     const r = demo.load().find((x) => x.id === id);
     if (!r) throw new RuleError('일정을 찾을 수 없습니다.');
@@ -111,6 +115,7 @@ const demo = {
   async confirmRaid(id, input) {
     const raid = demo.find(id);
     const gone = confirmRaid(demo.load(), raid, input);
+    if (input.confirmed) raid.signups = raid.signups.filter((s) => !lockedBy(demoRaids, raid, s.slug));
     demoRaids = demoRaids.filter((r) => !gone.includes(r.id));
     raid.confirmed = !!input.confirmed;
     demo.save();
@@ -126,6 +131,7 @@ const demo = {
     if (endAt(raid) < Date.now()) throw new RuleError('이미 끝난 일정입니다.');
     if (raid.signups.some((x) => x.slug === s.slug && x.id !== id)) throw new RuleError('이미 이 일정에 신청한 캐릭터입니다.');
     const i = raid.signups.findIndex((x) => x.id === id);
+    if (raid.signups[i]?.slug !== s.slug) checkLock(demo.load(), raid, s.slug);
     if (i >= 0) s = keepPick(s, raid.signups[i]);
     if (i >= 0 && !goesLast(raid.signups[i], s)) raid.signups[i] = { id, ...s };
     else {

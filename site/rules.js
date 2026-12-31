@@ -63,9 +63,9 @@ const addDays = (date, n) => new Date(Date.parse(date + 'T00:00:00Z') + n * 864e
 export const weekOf = (date) => addDays(date, -((new Date(date + 'T00:00:00Z').getUTCDay() + 3) % 7));
 export const weekText = (date) => [weekOf(date), addDays(weekOf(date), 6)]
   .map((d, i) => `${Number(d.slice(5, 7))}월 ${Number(d.slice(8))}일 (${'목수'[i]})`).join(' ~ ');
-// 같은 공대장이 같은 주에 만든 같은 레이드의 다른 일정
-export const siblings = (raids, raid) => raids.filter((r) =>
-  r.id !== raid.id && r.raid === raid.raid && slugOf(r.leader) === slugOf(raid.leader) && weekOf(r.date) === weekOf(raid.date));
+// 같은 주, 같은 레이드의 다른 일정. siblings는 그중 같은 공대장이 만든 것입니다.
+const sameWeek = (raids, raid) => raids.filter((r) => r.id !== raid.id && r.raid === raid.raid && weekOf(r.date) === weekOf(raid.date));
+export const siblings = (raids, raid) => sameWeek(raids, raid).filter((r) => slugOf(r.leader) === slugOf(raid.leader));
 
 // 만들거나 고친 일정을 넣어도 되는지 봅니다. 공대장이 확정한 주에는 그 공대장의 같은 레이드를 더 넣을 수 없습니다.
 export function placeRaid(raids, raid, old) {
@@ -165,7 +165,7 @@ export function pickSpec(s, input) {
 export function lineup(raid) {
   const out = {};
   for (const role of Object.keys(ROLES)) {
-    const all = raid.signups.filter((s) => s.role === role);
+    const all = raid.signups.filter((s) => s.role === role && !s.away);
     out[role] = { slots: raid.slots[role], in: all.slice(0, raid.slots[role]), wait: all.slice(raid.slots[role]) };
   }
   return out;
@@ -175,11 +175,31 @@ export function lineup(raid) {
 export function headcount(raid) {
   const { size } = RAIDS[raid.raid];
   const seated = Object.values(lineup(raid)).reduce((n, l) => n + l.in.length, 0);
-  const open = raid.signups.filter((s) => !s.role);
+  const open = raid.signups.filter((s) => !s.role && !s.away);
   const room = Math.max(0, size - seated);
   const total = seated + Math.min(open.length, room);
   return { size, total, full: total >= size, open: open.slice(0, room), over: open.slice(room) };
 }
+
+// 캐릭터 하나는 한 주에 레이드마다 확정된 일정 하나에만 들어갑니다. 모집 중인 일정에는 여러 개 신청할 수 있습니다.
+// 이 캐릭터가 이미 자리를 얻은 다른 확정 일정을 돌려줍니다. 확정 일정의 대기자는 아직 정해지지 않은 것으로 봅니다.
+const seated = (raid) => [...Object.values(lineup(raid)).flatMap((l) => l.in), ...headcount(raid).open];
+export const lockedBy = (raids, raid, slug) =>
+  sameWeek(raids, raid).find((r) => r.confirmed && seated(r).some((s) => s.slug === slug));
+export function checkLock(raids, raid, slug) {
+  const r = lockedBy(raids, raid, slug);
+  if (r) throw new RuleError(`이미 확정된 ${RAIDS[r.raid].size}인 일정(${Number(r.date.slice(5, 7))}월 ${Number(r.date.slice(8))}일)이 있어 신청할 수 없습니다.`, 409);
+}
+
+// 모집 중인 일정에서, 다른 일정에 이미 확정된 신청에 away를 붙입니다. away는 자리를 차지하지 않고 인원으로 세지 않습니다.
+export const markAway = (raids) => raids.map((r) => (r.confirmed ? r
+  : { ...r, signups: r.signups.map((s) => (lockedBy(raids, r, s.slug) ? { ...s, away: true } : s)) }));
+
+// 확정 일정의 대기자 중, 다른 확정 일정에 자리를 얻어 더 기다릴 필요가 없는 신청
+export const staleWaits = (raids) => raids.filter((r) => r.confirmed).flatMap((r) => {
+  const ids = new Set(seated(r).map((s) => s.id));
+  return r.signups.filter((s) => !ids.has(s.id) && lockedBy(raids, r, s.slug));
+});
 
 // 구하는 특성마다, 자리를 얻은 신청자를 빼고 몇 명이 남았는지 셉니다. 대기자와 미확정 신청은 세지 않습니다.
 export function wantedOf(raid) {
